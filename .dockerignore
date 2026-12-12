@@ -1,0 +1,12 @@
+.venv
+.git
+.env
+data
+logs
+models/artifacts
+notebooks
+**/__pycache__
+.pytest_cache
+.ruff_cache
+*.egg-info
+.claude

@@ -1,0 +1,58 @@
+# docker compose up            -> API on :8000 (docs at /docs) and dashboard on :8501
+# docker compose --profile build run --rm pipeline
+#                              -> (re)build the warehouse and models first if data/ is empty
+# docker compose --profile build run --rm refresh
+#                              -> weekly refresh + monitoring (schedule it with cron / Task Scheduler)
+# Data and model artifacts live on the host (./data, ./models/artifacts) and are mounted read-only
+# into the serving containers. Secrets (LLM_API_KEY, DATA_GOV_IN_API_KEY) come only from .env.
+services:
+  api:
+    build: { context: ., target: runtime }
+    image: monsoon-crop-intel:runtime
+    command: ["uvicorn", "app.api:app", "--host", "0.0.0.0", "--port", "8000"]
+    env_file: [{ path: .env, required: false }]
+    volumes:
+      - ./data:/app/data:ro
+      - ./models/artifacts:/app/models/artifacts:ro
+    ports: ["8000:8000"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
+  dashboard:
+    image: monsoon-crop-intel:runtime
+    command: ["streamlit", "run", "app/dashboard.py", "--server.port", "8501", "--server.address", "0.0.0.0",
+              "--server.headless", "true", "--browser.gatherUsageStats", "false"]
+    environment:
+      API_URL: http://api:8000
+    ports: ["8501:8501"]
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+
+  pipeline:
+    profiles: [build]
+    build: { context: ., target: pipeline }
+    image: monsoon-crop-intel:pipeline
+    env_file: [{ path: .env, required: false }]
+    command: ["sh", "-c", "python -m ingestion.run_ingestion && python -m pipelines.run_pipeline &&
+                           python -m models.run_phase3 && python -m models.run_phase4 --reuse-tuning"]
+    volumes:
+      - ./data:/app/data
+      - ./models/artifacts:/app/models/artifacts
+      - ./docs:/app/docs
+
+  refresh:
+    profiles: [build]
+    image: monsoon-crop-intel:pipeline
+    build: { context: ., target: pipeline }
+    env_file: [{ path: .env, required: false }]
+    command: ["python", "-m", "pipelines.refresh"]
+    volumes:
+      - ./data:/app/data
+      - ./models/artifacts:/app/models/artifacts
+      - ./docs:/app/docs

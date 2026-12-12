@@ -1,0 +1,30 @@
+name: CI
+on: [push, pull_request]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -e ".[dev,app]"
+      - run: ruff check .
+      # Tests that need the built warehouse / model artifacts skip themselves here.
+      - run: pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: lint-and-test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate compose file
+        run: docker compose config --quiet
+      - name: Build serving image
+        run: docker build --target runtime -t monsoon-crop-intel:runtime .
+      - name: Smoke test - every serving module imports inside the image
+        run: >
+          docker run --rm monsoon-crop-intel:runtime python -c
+          "import app.api, app.services, text2sql.service, text2sql.validator, streamlit, uvicorn; print('imports ok')"

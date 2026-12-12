@@ -1,0 +1,321 @@
+# Central configuration. Every path, URL, threshold and parameter lives here
+# so that no "magic numbers" are hard-coded in the Python modules.
+
+paths:
+  raw_dir: data/raw
+  processed_dir: data/processed
+  warehouse: data/warehouse.duckdb
+  cleaning_log: logs/cleaning_log.csv
+  quality_report: logs/data_quality_report.csv
+  app_log: logs/pipeline.log
+  mappings_dir: pipelines/mappings
+  sql_dir: sql
+
+http:
+  timeout_seconds: 120
+  max_retries: 3
+  backoff_seconds: 5
+  user_agent: "monsoon-crop-intel/0.1 (educational project)"
+
+sources:
+  crop_apy:
+    description: "DES Crop-wise Area, Production & Yield (district x crop x season), via India Data Portal"
+    url: "https://ckandev.indiadataportal.com/dataset/f2bbc28c-6c7c-462b-9064-ea4c4213d466/resource/f980409d-49a2-42ae-9eb0-182365005c04/download/crop-wise-area-production-yield.csv"
+    raw_subdir: crop_apy
+    filename: crop_apy.csv
+  imd_state_daily:
+    description: "IMD daily state-level rainfall: actual, normal, % deviation (2009-2024), via India Data Portal"
+    url: "https://ckandev.indiadataportal.com/dataset/25664936-d131-4b07-845e-4bd2c0d794aa/resource/5bddf229-7ce5-4c5b-895b-411f801f26e9/download/daily-rainfall-at-state-level.csv"
+    raw_subdir: imd_state_daily
+    filename: imd_state_daily.csv
+  imd_subdivision:
+    description: "IMD sub-divisional monthly rainfall 1901-2017 (data.gov.in) - MANUAL DOWNLOAD"
+    page_url: "https://data.gov.in/resource/sub-divisional-monthly-rainfall-1901-2017"
+    raw_subdir: imd_subdivision
+    glob: "*.csv"
+  cpi_mospi:
+    description: "MoSPI CPI (base 2012) by state and sector, eSankhyiki public API"
+    url: "https://api.mospi.gov.in/api/cpi/getCPIIndex"
+    raw_subdir: cpi_mospi
+    filename: cpi_mospi.csv
+    page_size: 200           # API maximum ("Limit cannot be greater than 200")
+    # group_code 0 = "General" (headline CPI). Only the headline series is needed.
+    query_params:
+      group_code: 0
+      base_year: 2012
+  open_meteo:
+    description: "Open-Meteo historical weather archive (ERA5-based), daily precipitation + temperature"
+    url: "https://archive-api.open-meteo.com/v1/archive"
+    raw_subdir: open_meteo
+    filename: open_meteo_daily.csv
+    lookback_days: 120
+    daily_vars: ["precipitation_sum", "temperature_2m_max", "temperature_2m_min"]
+    # Representative point (state capital) per state. Documented approximation:
+    # a single point is NOT a state average; used only for the recent-weather refresh.
+    locations_file: pipelines/mappings/state_centroids.csv
+
+cleaning:
+  # Crops grown in the kharif (monsoon) season are the analysis focus.
+  kharif_crops: ["Rice", "Maize", "Bajra", "Jowar", "Arhar/Tur", "Soyabean", "Groundnut", "Cotton(Lint)"]
+  # Seasons that are sown with the south-west monsoon. Eastern states report rice
+  # as Autumn (Aus) / Winter (Aman) instead of "Kharif"; long-duration crops such as
+  # Arhar and Cotton are often reported as "Whole Year".
+  monsoon_seasons: ["Kharif", "Autumn", "Winter", "Whole Year"]
+  # "Total" rows are the sum of the season rows for the same district-crop-year
+  # (verified during profiling) and would double count.
+  aggregate_season_label: "Total"
+  # Fibre crops are reported in bales despite the "Tonnes" unit label
+  # (national cotton total ~34M matches official ~36M *bales* for 2013-14).
+  bale_crops_kg_per_bale:
+    "Cotton(Lint)": 170
+    "Jute": 180
+    "Mesta": 180
+    "Sannhamp": 180
+  # Robust outlier flag: |x - median| / (1.4826 * MAD) above this within crop x state.
+  yield_outlier_robust_z: 3.5
+  # State-level unit-error flag: a state-crop-year whose yield is at least
+  # 10^x times away from that state-crop series' median (x = 1 -> 10x). Weather does
+  # not move a whole state's area or yield by an order of magnitude; unit slips do
+  # (e.g. Haryana cotton 2020-21 production ~1000x too small).
+  unit_error_log10_ratio: 1.0
+  monsoon_months: [6, 7, 8, 9]
+  # A month's rainfall total is kept only if at least this share of days are observed;
+  # the observed total is then scaled to the full month.
+  min_day_coverage: 0.8
+  # Physical plausibility bounds used both for cleaning and quality checks.
+  max_monthly_rain_mm: 5000      # Cherrapunji-class extremes stay below this
+  max_daily_rain_mm: 1000
+  max_yield_t_per_ha: 30         # above any realistic field-crop yield
+  # Crops whose t/ha legitimately exceeds the bound (or that use non-tonne units, e.g. coconut in nuts).
+  high_yield_crops_exempt: ["Sugarcane", "Coconut", "Banana", "Tapioca", "Potato", "Onion", "Sweet Potato",
+                            "Tomato", "Papaya", "Other Vegetables", "Other Fresh Fruits"]
+  min_area_ha: 1                 # rows below this are noise for yield computation
+  cpi_index_range: [20, 400]
+  cpi_inflation_range_pct: [-30, 50]
+
+# Rainfall stitching (Option C): official subdivision series, extended with calibrated daily data.
+rain_stitch:
+  normal_period: [1961, 2010]          # IMD's long-period-average reference window
+  calibration_years: [2009, 2017]      # overlap of the two IMD sources
+  calibration_holdout_years: 3         # last N overlap years held out to score the calibration
+  min_calibration_months: 12           # monsoon months needed to fit a state's ratio
+  max_holdout_mape_pct: 15             # above this, the state's extended years are low_confidence
+
+# IMD's official categories for seasonal rainfall departure from the long-period average.
+rain_categories:
+  - {category: "Large Deficient", min_pct: -100, max_pct: -60}
+  - {category: "Deficient",       min_pct: -60,  max_pct: -20}
+  - {category: "Normal",          min_pct: -20,  max_pct: 20}
+  - {category: "Excess",          min_pct: 20,   max_pct: 60}
+  - {category: "Large Excess",    min_pct: 60,   max_pct: 100000}
+
+eda:
+  analysis_years: [1997, 2023]          # crop data starts 1997; rainfall extends to 2023
+  min_state_crop_area_ha: 10000         # ignore state-crop series too small to matter
+  min_years_for_trend: 10               # years needed to fit a yield trend line
+  min_years_for_state_correlation: 15
+  departure_bins_pct: [-100, -40, -20, -10, 10, 20, 40, 300]
+  heatmap_clip_pct: 60                  # colour scale limit for departure heatmaps
+  significance_level: 0.05
+
+quality:
+  max_low_confidence_rain_share: 0.10
+  min_rows:
+    raw_crop_apy: 100000
+    raw_imd_state_daily: 100000
+    raw_cpi: 1000
+    clean_crop_yield: 50000
+    clean_rain_state_monthly: 3000
+    analytics_state_crop_year: 1000
+  max_null_fraction:
+    clean_crop_yield.yield_t_ha: 0.05
+    clean_crop_yield.state: 0.0
+    clean_rain_state_monthly.rain_mm: 0.10
+    clean_cpi_state.inflation_pct: 0.20
+    analytics_state_crop_year.monsoon_rain_mm: 0.15
+
+# Phase 3: features. All features for year t use only information available at the
+# end of the year-t monsoon (rainfall of year t, yields up to t-1): no look-ahead.
+features:
+  min_series_area_ha: 10000      # state-crop series must average at least this kharif area
+  min_history_years: 5           # prior yields needed before a row gets a trend forecast
+  trend_window_years: 10         # causal log-linear trend is fitted on at most the last N prior years
+  deficit_threshold_pct: -20     # IMD "deficient" boundary
+  departure_clip_pct: [-100, 150]
+
+# Phase 3: modelling. Expanding-window backtest: for each test year T, models are trained
+# on every row with crop_year < T and predict year T (one step ahead, like a real forecast).
+modeling:
+  test_years: [2015, 2022]
+  validation_years: [2011, 2014]   # reserved for hyper-parameter tuning in Phase 4
+  random_seed: 42
+  ridge_alpha: 1.0
+  random_forest: {n_estimators: 500, min_samples_leaf: 5, max_features: 0.5}
+  xgboost: {n_estimators: 300, max_depth: 3, learning_rate: 0.05, subsample: 0.8,
+            colsample_bytree: 0.8, min_child_weight: 5, reg_lambda: 1.0}
+  arima_orders: [[0, 1, 1], [1, 1, 0], [1, 1, 1]]
+  arima_min_obs: 10
+  bootstrap_reps: 2000
+  artifacts_dir: models/artifacts
+  results_dir: docs/results
+
+clustering:
+  k_range: [2, 8]
+  n_init: 50
+  recent_years: [2013, 2022]      # crop-mix shares are averaged over this window
+
+# Phase 4a: hyper-parameter tuning of XGBoost. Every candidate is scored by an expanding-window
+# backtest over modeling.validation_years (2011-2014); the 2015-2022 test years are never seen.
+tuning:
+  budget: 200                     # model evaluations allowed to each search method (fair comparison)
+  objective: MAPE
+  search_space:                   # [low, high, scale]
+    n_estimators: [50, 800, int]
+    max_depth: [2, 8, int]
+    learning_rate: [0.005, 0.3, log]
+    subsample: [0.5, 1.0, linear]
+    colsample_bytree: [0.4, 1.0, linear]
+    min_child_weight: [1, 30, log]
+    reg_lambda: [0.1, 20, log]
+  grid:                           # 4*3*3*3*2 = 216 >= budget; the first `budget` in a seeded shuffle are run
+    n_estimators: [100, 300, 600]
+    max_depth: [2, 3, 5, 7]
+    learning_rate: [0.02, 0.05, 0.15]
+    min_child_weight: [2, 6, 15]
+    subsample: [0.7, 0.9]
+  genetic:
+    population: 20
+    elite: 2
+    tournament_size: 3
+    crossover_rate: 0.9
+    blend_alpha: 0.3              # BLX-alpha crossover
+    mutation_rate: 0.2            # per gene
+    mutation_sd: 0.15             # in the normalised [0, 1] gene space
+
+# Phase 4b: LSTM over each series' recent history (yield gaps + rainfall per year).
+lstm:
+  sequence_years: 6               # years t-5 .. t; the target year's yield slot is masked
+  hidden_size: 32
+  num_layers: 1
+  dropout: 0.2
+  static_embedding_dim: 4         # crop and state embeddings
+  learning_rate: 0.003
+  weight_decay: 0.0001
+  batch_size: 64
+  max_epochs: 200
+  patience: 15                    # early stopping on the validation years when choosing epochs
+  ensemble_seeds: [11, 22, 33, 44, 55]
+
+# Phase 4c: fuzzy-logic drought risk, centroid defuzzification. Universe values in %.
+# Input sets form Ruspini partitions (memberships sum to 1 everywhere) and inference is additive
+# "sum_product" (product AND, product implication, sum aggregation). Classic Mamdani "min_max" is also
+# implemented, but min/max clipping made the score rise slightly as rain *increased* between two sets
+# that map to the same output (a centroid artefact caught by tests/test_fuzzy.py).
+fuzzy_drought:
+  inference: sum_product          # sum_product | min_max
+  universe_points: 201
+  seasonal_departure:             # seasonal (Jun-Sep) rainfall departure, %
+    severe_deficit: [-100, -100, -45, -25]
+    deficit:        [-45, -25, -20, -5]
+    normal:         [-20, -5, 5, 20]
+    surplus:        [5, 20, 150, 150]
+  worst_month_departure:          # driest of Jun-Sep, % (captures dry spells hidden by the season total)
+    very_dry: [-100, -100, -70, -45]
+    dry:      [-70, -45, -35, -10]
+    ok:       [-35, -10, 150, 150]
+  sensitivity:                    # state's historical yield-rain Spearman rho
+    low:  [-1, -1, 0.05, 0.3]
+    high: [0.05, 0.3, 1, 1]
+  risk:                           # output universe 0-100
+    low:      [0, 0, 15, 35]
+    moderate: [20, 40, 60]
+    high:     [45, 65, 80]
+    severe:   [70, 85, 100, 100]
+  rules:                          # [seasonal, worst_month, sensitivity (or any), risk]
+    - [severe_deficit, any, high, severe]
+    - [severe_deficit, any, low, high]
+    - [deficit, very_dry, high, severe]
+    - [deficit, very_dry, low, high]
+    - [deficit, dry, high, high]
+    - [deficit, dry, low, moderate]
+    - [deficit, ok, any, moderate]
+    - [normal, very_dry, high, high]
+    - [normal, very_dry, low, moderate]
+    - [normal, dry, any, moderate]
+    - [normal, ok, any, low]
+    - [surplus, very_dry, any, moderate]
+    - [surplus, dry, any, low]
+    - [surplus, ok, any, low]
+  loss_threshold_log: -0.10       # "yield loss" event for validation: >~10% below causal trend
+
+# Phase 5: text-to-SQL ("ask your data"). Provider / model / key come from .env
+# (LLM_PROVIDER, LLM_MODEL, LLM_API_KEY); these are the non-secret defaults.
+text_to_sql:
+  default_provider: anthropic
+  default_models:
+    anthropic: claude-opus-5-5
+  effort: medium                  # LLM reasoning effort for SQL generation and summaries
+  max_tokens: 16000
+  max_question_chars: 500
+  max_result_rows: 200            # rows returned to the caller (query is wrapped in a LIMIT)
+  rows_sent_to_summary: 50        # rows the LLM sees when writing the plain-English answer
+  query_timeout_seconds: 15
+  max_repair_attempts: 1          # validator / execution error fed back to the LLM once
+  # Only these tables can be queried. Everything else (raw layer, model internals,
+  # DuckDB catalogs, files on disk) is rejected by the validator AND blocked by DuckDB.
+  allowed_tables:
+    analytics.state_crop_year: "State x kharif crop x crop year: area, production, yield (t/ha) joined to that year's monsoon rainfall (Jun-Sep mm, normal, departure %, IMD category). unit_suspect=TRUE rows are data errors."
+    analytics.national_crop_totals: "All-India totals per crop and crop year (all crops, all seasons): area, production, yield."
+    analytics.state_monsoon_rain: "State x year monsoon (Jun-Sep) rainfall: monthly mm, total, normal, departure %, IMD category, source, low-confidence flag. 1901-2023, 2020 missing."
+    analytics.state_annual_rain: "State x year annual rainfall and annual normal (mm)."
+    analytics.state_cpi_annual: "State x year CPI inflation (%): rural, urban, combined, rural minus urban gap (pp). 2014-2025."
+    analytics.drought_risk: "State x year fuzzy-logic drought risk score 0-100 and band (low/moderate/high/severe) with its inputs."
+    analytics.state_clusters: "K-Means cluster (0/1) of each state with its profile: rainfall normal and variability, crop-mix shares, rain sensitivity, yield volatility."
+    analytics.model_backtest: "2015-2022 out-of-sample yield forecasts per state-crop-year: actual yield and each model's prediction (pred_* columns)."
+    clean.dim_state: "Canonical state / UT names."
+  # Table functions and catalog helpers that could read files, the network or settings.
+  denied_function_prefixes: [read_, glob, duckdb_, pragma_, sqlite_, postgres_, mysql_, iceberg_, delta_,
+                             parquet_, json_execute, http, getenv, current_setting, query, which_secret,
+                             load_, install_, system, sniff_, arrow_scan, pandas_scan, seq_scan]
+  suspicious_phrases: ["ignore previous", "ignore all", "disregard", "system prompt", "you are now",
+                       "developer mode", "new instructions"]
+
+# Phase 6: API + dashboard
+serving:
+  yield_model: xgboost_tuned_yield.joblib   # chosen in Phase 4 by validation score
+  yield_model_label: "XGBoost (GA-tuned)"
+  backtest_column: pred_xgb_genetic          # its out-of-sample predictions in analytics.model_backtest_phase4
+  forecast_horizon_years: 1                  # can forecast one crop year past the last observed yield
+  scenario_departure_range: [-100, 150]      # accepted monsoon departure (%) for what-if inputs
+  api_host: 0.0.0.0
+  api_port: 8000
+  dashboard_port: 8501
+  api_url_env: API_URL                       # dashboard reads the API base URL from this env var
+  default_api_url: http://localhost:8000
+
+# Phase 7: weekly refresh + monitoring
+monitoring:
+  dir: data/monitoring                 # forecast log + refresh history (survives a warehouse rebuild)
+  report_md: docs/results/monitoring_report.md
+  report_json: docs/results/monitoring_summary.json
+  drift:
+    bins: 10                           # PSI bins = deciles of the training distribution
+    psi_warn: 0.10                     # common industry rule of thumb: <0.1 stable, 0.1-0.25 moderate, >0.25 major
+    psi_alert: 0.25
+    ks_alpha: 0.01
+    out_of_range_warn: 0.10            # share of rows outside the training min-max
+    reference_years: 10               # PSI reference = last N training crop years (older rows have shorter histories)
+    season_pct_warn: [5, 95]           # rain features: season mean outside these training-season percentiles = warn
+  performance:
+    degradation_ratio_warn: 1.25       # live or latest-year MAPE / backtest MAPE
+    degradation_ratio_alert: 1.50
+    min_rows_for_live: 20              # need this many forecast-actual pairs before judging live error
+  freshness_days:                      # max age of the newest record before a warning
+    rain_daily: 400                    # IMD state daily file is published with a lag (often a year)
+    cpi_monthly: 120
+    weather_recent: 21
+    crop_year: 900                     # DES releases crop statistics ~2 years after the season
+refresh:
+  force_download: [crop_apy, imd_state_daily, cpi_mospi]   # sources that change; IMD sub-division is a static manual file
+  retrain: auto                        # auto = only when a new crop year or monsoon season arrived; always | never
+  keep_backups: 2

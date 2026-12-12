@@ -1,0 +1,36 @@
+{
+  "generated_at": "2026-12-11T12:23:59+00:00",
+  "as_of": "2026-12-11",
+  "status": "alert",
+  "sections": {
+    "freshness": "warn",
+    "data_quality": "ok",
+    "drift": "alert",
+    "performance": "ok"
+  },
+  "next_season": 2023,
+  "series_scored": 117,
+  "series_total": 124,
+  "stale_sources": [
+    "rain_daily",
+    "cpi_monthly",
+    "crop_year"
+  ],
+  "drifted_history_features": [
+    "lag1_gap",
+    "lag2_gap"
+  ],
+  "unusual_rain_features": [
+    "aug_dep_pct"
+  ],
+  "max_psi": 0.4645860372290491,
+  "backtest_mape": 18.24,
+  "latest_backtest_year": 2022,
+  "latest_year_mape_ratio": 0.65,
+  "live_pairs": 0,
+  "live_mape": null,
+  "forecasts_logged_now": 117,
+  "forecasts_logged_total": 117,
+  "data_quality_failures": [],
+  "data_version": "36358f745bcd"
+}

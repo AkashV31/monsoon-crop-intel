@@ -1,0 +1,4 @@
+signal,n,loss_events,AUC_yield_loss,spearman_vs_anomaly
+Fuzzy risk score,831,231,0.5731529581529581,-0.17198752522835914
+Seasonal departure (negated),831,231,0.5784776334776335,-0.16210669339561357
+Worst-month departure (negated),831,231,0.5229184704184704,-0.10319637571099285
