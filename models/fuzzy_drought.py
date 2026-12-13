@@ -48,6 +48,7 @@ class FuzzyDroughtModel:
 
     @classmethod
     def from_config(cls) -> FuzzyDroughtModel:
+        """Build the model from the fuzzy_drought section of settings.yaml."""
         c = get_settings()["fuzzy_drought"]
         return cls(sets={k: c[k] for k in INPUTS}, risk_sets=c["risk"], rules=c["rules"],
                    universe=np.linspace(0, 100, c["universe_points"]), inference=c.get("inference", "sum_product"))

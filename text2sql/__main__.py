@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 
 from common.logging_setup import setup_logging
 from text2sql.llm import LLMError, get_llm
 from text2sql.service import ask
 
+log = logging.getLogger("text2sql.cli")
+
 
 def main() -> int:
+    """CLI: answer one question and print the SQL, rows and summary. Exit 2 if no LLM is configured."""
     parser = argparse.ArgumentParser(description="Ask the warehouse a question in plain English.")
     parser.add_argument("question", nargs="+", help="the question, in quotes")
     parser.add_argument("--json", action="store_true", help="print the full result as JSON")
@@ -20,7 +24,7 @@ def main() -> int:
     try:
         llm = get_llm()
     except LLMError as e:
-        print(f"LLM not configured: {e}", file=sys.stderr)
+        log.error("LLM not configured: %s", e)   # e.g. no LLM_API_KEY in .env
         return 2
     res = ask(" ".join(args.question), llm)
     if args.json:

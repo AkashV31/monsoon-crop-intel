@@ -32,6 +32,7 @@ def psi(reference: np.ndarray, current: np.ndarray, bins: int = 10, eps: float =
 
 
 def level(value: float, warn: float, alert: float) -> str:
+    """Map a drift statistic to ok / warn / alert using the two thresholds."""
     if not np.isfinite(value):
         return "alert" if value == np.inf else "n/a"
     return "alert" if value >= alert else "warn" if value >= warn else "ok"

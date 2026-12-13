@@ -1,135 +1,240 @@
 # Monsoon & Crop Yield Intelligence Platform (India)
 
-> Work in progress — Phase 1 (ingestion, cleaning, warehouse, data quality) is built.
-> The full README (architecture diagram, results, screenshots) is completed in later phases.
+[![CI](https://github.com/AkashV31/monsoon-crop-intel/actions/workflows/ci.yml/badge.svg)](https://github.com/AkashV31/monsoon-crop-intel/actions/workflows/ci.yml)
+![Python 3.11](https://img.shields.io/badge/python-3.11-blue)
+![DuckDB](https://img.shields.io/badge/warehouse-DuckDB-yellow)
+![FastAPI](https://img.shields.io/badge/API-FastAPI-009688)
+![Docker](https://img.shields.io/badge/deploy-Docker%20Compose-2496ED)
 
-## Problem
-How much does the south-west monsoon explain year-to-year variation in kharif crop yields
-across Indian states, and can we forecast yield from rainfall patterns?
+An end-to-end data platform that measures how much India's south-west monsoon drives kharif crop yields and forecasts
+next season's state-level yields from rainfall and yield history. It covers the full lifecycle: ingestion from public
+government sources, a tested DuckDB warehouse, statistical and machine-learning models with honest backtests, a FastAPI
+service, a Streamlit dashboard, a guarded natural-language-to-SQL interface, and a weekly refresh with drift monitoring.
 
-## Phase 1 architecture
+All data is real and public (IMD, Ministry of Agriculture, MoSPI, Open-Meteo). Only the small test fixtures in `tests/`
+are synthetic, and they are labelled as such.
+
+![Dashboard](docs/figures/dashboard.png)
+
+## Contents
+- [Key results](#key-results)
+- [Architecture](#architecture)
+- [Tech stack](#tech-stack)
+- [Quick start](#quick-start)
+- [Using the API](#using-the-api)
+- [Project structure](#project-structure)
+- [How it works](#how-it-works)
+- [Testing and CI](#testing-and-ci)
+- [Limitations](#limitations)
+- [Documentation](#documentation)
+
+## Key results
+
+| Area | Result |
+|---|---|
+| Data | 407K district crop records, 197K daily and 53K monthly rainfall rows (1901–2023), 19K CPI rows; 25 automated data-quality checks, all passing |
+| Forecasting | GA-tuned XGBoost: **18.2 % MAPE** on an 8-year out-of-sample backtest (755 state-crop-years), vs 20.3 % for a trend baseline |
+| Honest finding | Monsoon rainfall adds **no significant skill** at state level once yield history is used (ablation Δ −0.3 pp, 95 % CI [−0.9, +0.3]) |
+| Optimisation | Hand-written genetic algorithm reached near-best XGBoost settings in 69 evaluations vs 114 for random search (same 200-evaluation budget) |
+| Drought risk | 14-rule fuzzy model: "severe" band had a 61 % yield-loss rate vs 22 % for "low" |
+| Text-to-SQL | 12/12 reference questions answered and 3/3 unsafe requests refused (Gemini 3.5 Flash-Lite), warehouse unchanged; 28 attack queries blocked in tests |
+| Monitoring | First live run flagged August 2023 rainfall (−43 %) as outside the entire training range |
+
+## Architecture
+
 ```mermaid
 flowchart LR
-  A[DES crop APY CSV] --> R[(DuckDB raw)]
-  B[IMD daily state rain CSV] --> R
-  C[IMD subdivision CSV - manual] --> R
-  D[MoSPI CPI API] --> R
-  E[Open-Meteo API] --> R
-  R --> P[pandas cleaning rules + cleaning_log.csv]
-  P --> CL[(DuckDB clean)]
-  CL --> S[sql/03_analytics.sql]
-  S --> AN[(DuckDB analytics)]
-  AN --> Q[data-quality checks]
-```
-
-## Run Phase 1
-```bash
-python -m venv .venv && .venv/Scripts/python -m pip install -e ".[dev]"   # Windows path shown
-.venv/Scripts/python -m ingestion.run_ingestion      # downloads into data/raw
-.venv/Scripts/python -m pipelines.run_pipeline       # builds data/warehouse.duckdb + checks
-.venv/Scripts/python -m pytest -q
-```
-Outputs: `data/warehouse.duckdb` (schemas `raw`, `clean`, `analytics`, `quality`),
-`logs/cleaning_log.csv`, `logs/data_quality_report.csv`, `logs/pipeline.log`.
-
-### Phase 1 results
-- Warehouse: 455k raw crop rows → 407k clean; 4,630 state × kharif-crop × year rows (1997–2022) joined to monsoon rainfall.
-- Rainfall 1901–2017 from IMD subdivisions; 2018–2023 from the IMD daily file calibrated per state
-  (holdout error 14.5 % → 8.1 % median; 12 states flagged low-confidence). 2020 is missing in the source.
-- 39 cleaning rules logged per run; 25/25 data-quality checks pass; 28 unit tests pass.
-
-### Phase 2 — EDA ([notebooks/01_eda.ipynb](notebooks/01_eda.ipynb), charts in [docs/figures](docs/figures))
-- Monsoon 1901–2017: 11 subdivisions show a significant decline (Gangetic plain, central India, NE, Kerala), 6 a rise (west, peninsula).
-- Detrended kharif yield vs monsoon departure: positive for all 8 crops but modest (Spearman ρ 0.09–0.34); deficient
-  monsoons cut cotton and groundnut yields by ~13–15% vs trend. Sensitivity is strongest in rainfed western/peninsular
-  states, weak in irrigated Punjab/Haryana and high-rainfall eastern states.
-- No detectable link between monsoon departure and rural (headline) CPI inflation.
-- 11 state-crop-years with unit slips found and flagged `unit_suspect`.
-
-![Yield response by rainfall bin](docs/figures/yield_response_bins.png)
-
-### Phase 3 — forecasting models (`make phase3`, details in [docs/MODELING.md](docs/MODELING.md))
-Task: forecast each state × kharif-crop yield at the end of the monsoon, using that year's rainfall and only
-earlier yields. Expanding-window backtest over 2015–2022 (2020 untestable: no rainfall data), 755 state-crop-years.
-
-| Model | MAE (t/ha) | RMSE | MAPE % | Median APE % | Area-weighted % | ΔMAPE vs trend (95% CI) |
-|---|---|---|---|---|---|---|
-| Naive: last year's yield | 0.246 | 0.411 | 19.4 | 9.2 | 14.5 | −0.9 [−2.3, +0.4] |
-| Naive: causal trend | 0.262 | 0.398 | 20.3 | 10.6 | 13.9 | — |
-| Ridge regression | 0.258 | 0.364 | 19.6 | 11.3 | 13.1 | −0.7 [−1.8, +0.4] |
-| **Random forest** | **0.229** | **0.340** | **18.5** | 9.8 | **11.8** | **−1.9 [−3.0, −0.7]** |
-| XGBoost | 0.238 | 0.352 | 19.0 | 10.2 | 12.7 | −1.3 [−2.4, −0.1] |
-| ARIMA (per series) | 0.244 | 0.373 | 19.8 | 10.1 | 12.7 | −0.5 [−1.9, +0.9] |
-| ARIMAX (+ monsoon) | 0.253 | 0.386 | 20.4 | 10.8 | 12.3 | +0.1 [−1.2, +1.5] |
-
-Honest reading: random forest beats both naive baselines, but only modestly and it is **not** significantly better
-than "last year's yield" (−1.0 pp, CI [−2.5, +0.5]). **Rainfall features add no significant skill**: the same
-random forest without any rain input scores 18.8 % (Δ −0.3 pp, CI [−0.9, +0.3]); the gain comes from combining
-yield-history signals. K-Means splits states into a rice/maize mono-crop group and a dryland cotton/oilseed/pulse belt
-(k = 2, silhouette 0.31 — weak-to-moderate structure).
-
-![Forecast error by model](docs/figures/phase3_model_mape.png)
-
-### Phase 4 — LSTM, genetic algorithm, fuzzy logic (`make phase4`, details in [docs/MODELING.md](docs/MODELING.md#phase-4--lstm-genetic-algorithm-tuning-fuzzy-drought-risk))
-- **Tuning XGBoost, 200 evaluations each on 2011–2014:** hand-written GA best validation MAPE 16.10 % (reached
-  within 0.1 pp of the best in 69 evaluations), random search 16.14 % (114), grid search 16.22 % (never).
-  Tuning cuts test MAPE from 19.0 % to 18.2 % (Δ −0.8 pp, CI [−1.3, −0.3]); GA vs random search is a tie.
-- **PyTorch LSTM** (same folds, target and rows): 18.7 % MAPE — beats the naive baselines, does not beat random
-  forest or tuned XGBoost (~18.2–18.5 %). Too little data for a sequence model to add skill.
-- **Fuzzy drought risk score** (hand-written, 14 rules): "severe" band has a 61 % yield-loss rate vs 22 % for "low",
-  but AUC 0.57 equals raw rainfall departure (0.58) — interpretable, not more accurate.
-
-![Phase 4 model comparison](docs/figures/phase4_model_comparison.png)
-
-### Phase 5 — "ask your data" text-to-SQL (`make ask Q="..."`, details in [docs/TEXT2SQL.md](docs/TEXT2SQL.md))
-Question → the LLM (Claude or Gemini, set by `LLM_PROVIDER`) writes one DuckDB query → **validator** (sqlglot parse: one read-only SELECT, 9 allow-listed
-tables, no file / network / settings functions) → run on a **read-only, external-access-off, config-locked**
-connection with a row cap and timeout → the LLM summarises the rows. The SQL that ran is always shown.
-- 43 security and pipeline tests (no network, synthetic test DB): 28 unsafe or invalid queries rejected (DROP, `; DELETE`, `read_csv('.env')`,
-  `getenv('LLM_API_KEY')`, ATTACH, COPY, PRAGMA, `SELECT INTO`, catalog tables, …); a simulated successful prompt
-  injection that makes the model emit `DROP TABLE` changes nothing.
-- Evaluation on 12 reference questions + 3 must-refuse questions (`make eval-sql`), run on `gemini-3.5-flash-lite`:
-  **12/12 correct, 3/3 refused, warehouse unchanged**. It is a small hand-written set, so read it as "no failures
-  found" rather than an accuracy rate ([details and caveats](docs/TEXT2SQL.md#evaluation-python--m-text2sqlevaluate)).
-
-### Phase 6 — API + dashboard (`docker compose up`, details in [docs/SERVING.md](docs/SERVING.md))
-```mermaid
-flowchart LR
-    subgraph Offline["Offline (make phase1 / phase3 / phase4)"]
-        SRC[IMD · data.gov.in · MoSPI · Open-Meteo] --> ING[ingestion] --> WH[(DuckDB warehouse)]
-        WH --> FE[features + models] --> ART[[model artifacts]]
-        FE --> WH
+    subgraph Sources["Public sources"]
+        IMD[IMD rainfall]
+        DES[DES crop statistics]
+        CPI[MoSPI CPI API]
+        OM[Open-Meteo API]
+    end
+    subgraph Offline["Batch pipeline"]
+        ING[ingestion<br/>retries + provenance] --> RAW[(DuckDB raw)]
+        RAW --> CLEAN[cleaning rules<br/>+ cleaning log] --> CL[(clean)]
+        CL --> SQL[analytics SQL] --> AN[(analytics)]
+        AN --> DQ[data-quality checks]
+        AN --> ML[features + models<br/>backtest, GA tuning] --> ART[[model artifacts]]
     end
     subgraph Serving["docker compose up"]
-        API[FastAPI :8000] -->|read-only| WH
+        API[FastAPI :8000] -->|read-only| AN
         API --> ART
-        API -->|/ask| T2S[text-to-SQL + validator] -->|read-only, locked| WH
-        T2S <--> LLM[(Claude API)]
-        DASH[Streamlit :8501] -->|HTTP only| API
+        API -->|/ask| T2S[text-to-SQL<br/>validator + locked connection] --> AN
+        T2S <--> LLM[(Claude or Gemini)]
+        DASH[Streamlit :8501] -->|HTTP| API
     end
+    subgraph Ops["Weekly"]
+        REF[refresh: download, rebuild,<br/>rollback, retrain if needed] --> MON[monitoring: freshness,<br/>quality, drift, live error]
+    end
+    Sources --> ING
+    REF --> ING
 ```
-- **Endpoints:** `POST /predict/yield` (forecast or rainfall what-if), `GET /drought-risk`, `POST /drought-risk/scenario`,
-  `GET /clusters/{state}`, `POST /ask`, plus dashboard data routes. OpenAPI docs at `/docs`.
-- **Dashboard tabs:** KPIs · rainfall departures · drought risk + what-if sliders · model comparison · yield
-  prediction · ask-your-data (SQL always shown).
-- Forecasts rebuild features with the same causal rules as training (verified: Punjab rice 2019 trend 4.223 t/ha
-  in both). In-sample years are labelled as such; every forecast carries the crop's out-of-sample backtest MAPE.
 
-### Phase 7 — weekly refresh, monitoring, CI (`make refresh`, details in [docs/MONITORING.md](docs/MONITORING.md))
-- **Refresh:** re-downloads changing sources (a failed download keeps the old file), backs up the warehouse,
-  rebuilds with data-quality checks (rollback on failure), retrains only when a new crop year or monsoon season
-  arrives, then logs next-season forecasts *before* actuals exist so live error can be measured honestly later.
-- **Monitoring:**
-  - **Freshness** of every source and the **data-quality** results.
-  - **Drift:**
-    - history features: PSI and KS test against the last 10 training years
-    - rainfall features: how unusual the season is among the training seasons (row-level PSI is misleading when every row shares one monsoon)
-    - states or crops the model hasn't seen
-  - **Performance:** error per backtest year compared with the naive forecast, and live error once actuals are published.
-- **First real run (2026-12-11):** 6.3 min, no retrain needed, 117 forecasts logged. Status **ALERT** for real reasons:
-  - The IMD daily rainfall source stops at Jan 2024 and the base-2012 CPI series at Dec 2025.
-  - **August 2023 rainfall (−43 % across states) lies outside the whole training range (−27 % to +14 %)**, so
-    2023-24 forecasts are extrapolations.
-- **CI:** ruff + 141 pytest tests; Docker job validates compose, builds the image and imports every serving module.
+## Tech stack
 
-See [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md) and [docs/CLEANING_RULES.md](docs/CLEANING_RULES.md).
+| Layer | Tools |
+|---|---|
+| Data | Python 3.11, pandas, DuckDB, requests |
+| Modelling | scikit-learn, XGBoost, statsmodels (ARIMA/ARIMAX), PyTorch (LSTM), NumPy |
+| Methods | Expanding-window backtest, bootstrap confidence intervals, genetic algorithm, fuzzy inference, K-Means |
+| LLM | Anthropic SDK (Claude) or Google GenAI SDK (Gemini), sqlglot for SQL validation |
+| Serving | FastAPI, Uvicorn, Streamlit, Altair |
+| Ops | Docker Compose, GitHub Actions, pytest, ruff |
+
+## Quick start
+
+**Prerequisites:** Python 3.11, and Docker Desktop for the containerised option.
+
+```bash
+git clone https://github.com/AkashV31/monsoon-crop-intel.git
+cd monsoon-crop-intel
+python -m venv .venv
+.venv/Scripts/python -m pip install -e ".[dev,app]"      # macOS/Linux: .venv/bin/python
+cp .env.example .env                                     # optional: add an LLM key for /ask
+```
+
+**1. Build the data and models** (raw data and models are not committed):
+
+```bash
+make phase1      # download sources and build data/warehouse.duckdb (~5 min)
+make phase3      # features, baselines, ML models, clustering (~5 min)
+make phase4      # GA tuning, LSTM, fuzzy drought risk (needs PyTorch: pip install -e ".[dl]")
+```
+
+One source (IMD sub-divisional rainfall, 1901–2017) needs a short manual download from data.gov.in;
+see [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md#manual-download-imd-sub-divisional-rainfall).
+
+**2. Run the API and dashboard**
+
+```bash
+docker compose up -d --build     # API on http://localhost:8000/docs, dashboard on http://localhost:8501
+```
+
+Or without Docker: `make api` and, in a second terminal, `make dashboard`.
+
+**3. Optional: ask questions in plain English.** Set `LLM_PROVIDER` (`anthropic` or `google`) and `LLM_API_KEY` in
+`.env`, then:
+
+```bash
+make ask Q="Which 5 states had the largest monsoon deficit in 2023?"
+```
+
+On Windows without `make`, every target maps to one command listed in the [Makefile](Makefile) and
+[docs/HOW_TO_RUN.md](docs/HOW_TO_RUN.md).
+
+## Using the API
+
+Interactive documentation is served at `http://localhost:8000/docs`. The main endpoints:
+
+| Method | Route | Purpose |
+|---|---|---|
+| `POST` | `/predict/yield` | Forecast one state-crop-season, optionally with a rainfall what-if |
+| `GET` | `/drought-risk` | Fuzzy drought-risk scores by state and year |
+| `POST` | `/drought-risk/scenario` | Drought risk for a hypothetical monsoon |
+| `GET` | `/clusters/{state}` | States with a similar crop and rainfall profile |
+| `POST` | `/ask` | Natural-language question → validated SQL → answer (SQL always returned) |
+| `GET` | `/monitoring/summary` | Latest freshness, quality, drift and performance status |
+
+```bash
+curl -X POST localhost:8000/predict/yield -H "content-type: application/json" \
+     -d '{"state": "Punjab", "crop": "Rice", "crop_year": 2023}'
+```
+
+Response (abridged):
+
+```json
+{"state": "Punjab", "crop": "Rice", "crop_year": 2023, "predicted_yield_t_ha": 4.521,
+ "trend_yield_t_ha": 4.457, "monsoon_dep_pct": -11.0, "rain_source": "observed",
+ "model": "XGBoost (GA-tuned)", "backtest_mape_pct": 8.8, "in_training_data": false}
+```
+
+Every forecast carries the crop's out-of-sample error, so a number is never shown without its uncertainty.
+
+## Project structure
+
+```
+├── ingestion/        Downloaders for each source (retries, atomic writes, SHA-256 provenance manifest)
+├── pipelines/        Cleaning rules, warehouse build, data-quality checks, feature engineering, weekly refresh
+├── sql/              Raw-layer DDL and analytics-layer SQL
+├── models/           Baselines, ML models, ARIMA, LSTM, genetic-algorithm tuning, fuzzy drought model, clustering
+├── text2sql/         LLM providers, SQL validator, ask-your-data service, evaluation set
+├── app/              FastAPI service, shared service layer, Streamlit dashboard
+├── monitoring/       Drift statistics, performance tracking, monitoring report
+├── common/           Settings loader, logging, chart style
+├── config/           settings.yaml (all non-secret configuration)
+├── notebooks/        Exploratory data analysis
+├── tests/            143 pytest tests (synthetic fixtures; no network)
+├── docs/             Documentation, figures and recorded results
+├── Dockerfile, docker-compose.yml, Makefile, .github/workflows/ci.yml
+```
+
+## How it works
+
+**Data engineering.** Five sources are ingested with retries and a provenance manifest, then cleaned by 39 logged
+rules (name harmonisation, unit-slip detection, season mapping) into a layered DuckDB warehouse
+(`raw → clean → analytics`). Rainfall from 1901–2017 comes from official IMD subdivision data. Rainfall from 2018–2023 is
+built from the IMD daily file, calibrated per state against the overlap years (holdout error falls from 14.5 % to 8.1 %)
+and flagged low-confidence where calibration is weak. Details: [DATA_SOURCES](docs/DATA_SOURCES.md),
+[CLEANING_RULES](docs/CLEANING_RULES.md).
+
+**Exploratory analysis.** Detrended yields respond to the monsoon monotonically and most steeply in deficits
+(−9.4 % median yield below a −40 % monsoon), but correlations are modest (ρ 0.09–0.34) and irrigated states barely
+respond. See [EDA](docs/EDA.md).
+
+**Forecasting.** Each state-crop yield is forecast at the end of the monsoon from that season's rainfall and earlier
+yields only, scored on an expanding-window backtest over 2015–2022 with bootstrap confidence intervals.
+
+| Model | MAPE % | Δ vs trend baseline (95 % CI) |
+|---|---|---|
+| Naive: causal trend | 20.3 | — |
+| Naive: last year's yield | 19.4 | −0.9 [−2.3, +0.4] |
+| ARIMA (per series) | 19.8 | −0.5 [−1.9, +0.9] |
+| PyTorch LSTM (5-seed ensemble) | 18.7 | — |
+| Random forest | 18.5 | −1.9 [−3.0, −0.7] |
+| **XGBoost, GA-tuned (served)** | **18.2** | — |
+
+The gains over naive baselines are real but modest, and rainfall features add no significant skill at state level.
+The weather signal is real in the EDA but small next to yield history. Details: [MODELING](docs/MODELING.md).
+
+**Ask your data.** The LLM writes one DuckDB query, which must pass a sqlglot validator (single read-only `SELECT`,
+9 allow-listed tables, no file, network or settings functions). It then runs on a read-only, external-access-off
+connection with a row cap and timeout. Even a successful prompt injection cannot modify data. Details:
+[TEXT2SQL](docs/TEXT2SQL.md).
+
+**Operations.** A weekly refresh re-downloads changing sources, backs up the warehouse, rebuilds with quality checks
+(rolling back on failure), retrains only when a new season arrives, and logs next-season forecasts *before* actuals
+exist so live error is measured honestly. Monitoring covers freshness, data quality, drift (PSI/KS plus a season-level
+anomaly test) and live error. Details: [MONITORING](docs/MONITORING.md), [SERVING](docs/SERVING.md).
+
+## Testing and CI
+
+```bash
+make test     # 143 tests
+make lint     # ruff, including required docstrings on public functions
+```
+
+GitHub Actions runs lint and tests on every push, then validates the Compose file and builds the Docker image. Tests
+use small synthetic fixtures and mocked LLM responses, so they need no network, API key or downloaded data.
+
+## Limitations
+
+- Forecasts are state-level kharif yields with typical errors of 9–35 % depending on the crop (cotton is worst).
+- There is no irrigation variable, which is the main confounder of the rain–yield relationship.
+- IMD daily rainfall ends in January 2024 and the base-2012 CPI series in December 2025, so monitoring reports the
+  data as stale. 2023 rainfall lies partly outside the training range, so 2023-24 forecasts are extrapolations.
+- The text-to-SQL evaluation set is small (15 cases): read 100 % as "no failures found", not as an accuracy estimate.
+- The API has no authentication or rate limiting. It is intended for local and demo use.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [HOW_TO_RUN](docs/HOW_TO_RUN.md) | Step-by-step commands for every stage |
+| [DATA_SOURCES](docs/DATA_SOURCES.md) | Sources, coverage, manual-download steps and how the rainfall series is stitched |
+| [CLEANING_RULES](docs/CLEANING_RULES.md) | Every cleaning rule and why it exists |
+| [EDA](docs/EDA.md) | Exploratory findings and charts |
+| [MODELING](docs/MODELING.md) | Features, models, backtest design, tuning, LSTM and fuzzy logic |
+| [TEXT2SQL](docs/TEXT2SQL.md) | Ask-your-data design, security layers and evaluation |
+| [SERVING](docs/SERVING.md) | API and dashboard design, Docker setup |
+| [MONITORING](docs/MONITORING.md) | Weekly refresh, monitoring checks and the first live run |

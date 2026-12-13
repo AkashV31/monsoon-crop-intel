@@ -5,6 +5,7 @@ Run: ``streamlit run app/dashboard.py``  (start the API first: ``uvicorn app.api
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any
 
@@ -14,7 +15,11 @@ import pandas as pd
 import streamlit as st
 
 from common.config import get_settings
+from common.logging_setup import setup_logging
 from common.viz import INK_2, NEUTRAL, SERIES
+
+setup_logging()   # idempotent: Streamlit re-runs this script on every interaction
+log = logging.getLogger("app.dashboard")
 
 CFG = get_settings()["serving"]
 API = os.getenv(CFG["api_url_env"], CFG["default_api_url"]).rstrip("/")
@@ -26,18 +31,22 @@ st.set_page_config(page_title="Monsoon & Crop Yield Intelligence", layout="wide"
 
 # ------------------------------------------------------------------ API helpers
 def call(method: str, route: str, **kw) -> tuple[int, Any]:
+    """Call the API; return (status, body). Status 0 means the API could not be reached."""
     try:
         r = httpx.request(method, f"{API}{route}", timeout=120, **kw)
     except httpx.HTTPError as e:
+        log.error("API call %s %s failed: %s", method, route, e)
         return 0, {"detail": f"API unreachable at {API} ({type(e).__name__}). Is it running?"}
     try:
         return r.status_code, r.json()
-    except ValueError:
+    except ValueError:   # non-JSON body, e.g. a proxy error page
+        log.error("API call %s %s returned non-JSON (HTTP %d)", method, route, r.status_code)
         return r.status_code, {"detail": r.text[:300]}
 
 
 @st.cache_data(ttl=600, show_spinner=False)
 def get(route: str, **params) -> Any:
+    """GET a route and return its JSON body, raising RuntimeError with the API's message on failure."""
     code, body = call("GET", route, params=params or None)
     if code != 200:
         raise RuntimeError(body.get("detail", f"HTTP {code}") if isinstance(body, dict) else f"HTTP {code}")
@@ -45,6 +54,8 @@ def get(route: str, **params) -> Any:
 
 
 def show_error(e: Exception) -> None:
+    """Log the error to the server console, show it in the page, and stop rendering this run."""
+    log.warning("Dashboard error shown to user: %s", e)
     st.error(str(e))
     st.stop()
 

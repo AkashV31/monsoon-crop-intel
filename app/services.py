@@ -33,11 +33,13 @@ class BadRequestError(ValueError):
 
 
 def connect() -> duckdb.DuckDBPyConnection:
+    """Open a read-only warehouse connection with file/network access disabled."""
     return duckdb.connect(str(path("warehouse")), read_only=True,
                           config={"enable_external_access": False})
 
 
 def query(sql: str, params: list | None = None) -> pd.DataFrame:
+    """Run one parameterised query on a short-lived read-only connection."""
     con = connect()
     try:
         return con.execute(sql, params or []).df()
@@ -47,6 +49,7 @@ def query(sql: str, params: list | None = None) -> pd.DataFrame:
 
 @dataclass
 class Forecast:
+    """One yield forecast as returned by the API (see YieldResponse)."""
     state: str
     crop: str
     crop_year: int
@@ -95,6 +98,7 @@ class YieldService:
                 .reset_index().rename(columns={"min": "first_year", "max": "last_year"}))
 
     def yield_history(self, state: str, crop: str) -> pd.DataFrame:
+        """Observed yields for one state-crop series, oldest first."""
         g = self.history[(self.history.state == state) & (self.history.crop == crop)]
         if g.empty:
             raise NotFoundError(f"No modelled series for {crop} in {state}.")
@@ -207,10 +211,12 @@ class YieldService:
 # ------------------------------------------------------------------ drought risk & clusters
 @lru_cache(maxsize=1)
 def fuzzy_model() -> FuzzyDroughtModel:
+    """Build the fuzzy drought model from settings.yaml."""
     return FuzzyDroughtModel.from_config()
 
 
 def drought_risk(state: str | None, year: int | None) -> pd.DataFrame:
+    """Stored drought-risk scores, optionally filtered by state and/or year."""
     where, params = [], []
     if state:
         where.append("state = ?"), params.append(state)
@@ -244,6 +250,7 @@ def drought_scenario(seasonal_dep: float, worst_month_dep: float, sensitivity: f
 
 
 def clusters(state: str | None = None) -> pd.DataFrame:
+    """State clusters; with a state, only the members of that state's cluster."""
     df = query("SELECT * FROM analytics.state_clusters ORDER BY cluster, state")
     if state:
         hit = df[df.state == state]
@@ -255,6 +262,7 @@ def clusters(state: str | None = None) -> pd.DataFrame:
 
 # ------------------------------------------------------------------ dashboard data
 def kpis() -> dict[str, Any]:
+    """Latest-season counts and model error for the dashboard header."""
     latest = int(query("SELECT MAX(year) FROM analytics.state_monsoon_rain").iloc[0, 0])
     rain = query("SELECT imd_category, COUNT(*) n FROM analytics.state_monsoon_rain WHERE year = ? GROUP BY 1",
                  [latest]).set_index("imd_category")["n"]
@@ -276,6 +284,7 @@ def kpis() -> dict[str, Any]:
 
 
 def rainfall(state: str | None) -> pd.DataFrame:
+    """Monsoon rainfall by year for one state, or the all-state mean when state is None."""
     if state:
         return query("SELECT year, monsoon_rain_mm, monsoon_normal_mm, monsoon_departure_pct, imd_category, "
                      "rain_source FROM analytics.state_monsoon_rain WHERE state = ? ORDER BY year", [state])
@@ -292,4 +301,5 @@ def model_comparison() -> pd.DataFrame:
 
 
 def states() -> list[str]:
+    """All state names in the warehouse, sorted."""
     return query("SELECT state FROM clean.dim_state ORDER BY 1")["state"].tolist()

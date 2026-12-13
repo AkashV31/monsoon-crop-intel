@@ -16,3 +16,4 @@ models/artifacts/*
 data/monitoring/
 *.egg-info/
 .claude/
+docs/RESUME_BULLETS.md

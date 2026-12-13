@@ -60,7 +60,8 @@ def coverage() -> dict[str, Any]:
             try:
                 v = con.execute(sql).fetchone()[0]
                 out[key] = int(v) if isinstance(v, int | float) and v is not None else v
-            except duckdb.Error:
+            except duckdb.Error as e:   # table missing on a first run: coverage unknown, not fatal
+                log.warning("Coverage query %s failed: %s", key, e)
                 out[key] = None
     finally:
         con.close()
@@ -81,6 +82,7 @@ def needs_retrain(before: dict, after: dict, mode: str) -> tuple[bool, str]:
 
 
 def data_version(cov: dict) -> str:
+    """Short hash of the data coverage, so forecasts can be tied to the data they used."""
     return hashlib.sha256(json.dumps(cov, sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 
@@ -98,6 +100,7 @@ def _retry(fn: Callable[[], Any], what: str, attempts: int = 3, wait_s: float = 
 
 
 def backup_warehouse(keep: int) -> Path | None:
+    """Copy the warehouse to the backups folder (keeping the newest `keep`); None if there is none yet."""
     db = path("warehouse")
     if not db.exists():
         return None
@@ -112,6 +115,7 @@ def backup_warehouse(keep: int) -> Path | None:
 
 
 def restore_warehouse(backup: Path | None) -> None:
+    """Put a backup back in place after a failed rebuild."""
     if backup is not None and backup.exists():
         shutil.copy2(backup, path("warehouse"))
         log.warning("Warehouse restored from %s", backup.name)
@@ -149,6 +153,7 @@ def retrain() -> list[str]:
 
 
 def run(retrain_mode: str | None = None, skip_download: bool = False) -> dict[str, Any]:
+    """Download, rebuild (rolling back on failure), retrain if needed, then monitor. Returns the history record."""
     from pipelines import run_pipeline
 
     s = get_settings()
@@ -166,10 +171,12 @@ def run(retrain_mode: str | None = None, skip_download: bool = False) -> dict[st
         try:
             code = _retry(run_pipeline.main, "pipeline")
         except Exception as e:
+            log.exception("Pipeline crashed; restoring the previous warehouse")
             restore_warehouse(backup)
             record["error"] = f"pipeline crashed: {e}"
             raise
         if code != 0:
+            log.error("Data-quality checks failed (exit %d); restoring the previous warehouse", code)
             restore_warehouse(backup)
             record["error"] = "data-quality errors; previous warehouse restored"
             return record
@@ -196,6 +203,7 @@ def run(retrain_mode: str | None = None, skip_download: bool = False) -> dict[st
 
 
 def main() -> int:
+    """CLI entry point. Exit 0 ok, 1 refresh failed (rolled back), 3 monitoring alert with --fail-on-alert."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--retrain", choices=["auto", "always", "never"], default=None,
                         help="override refresh.retrain from settings.yaml")

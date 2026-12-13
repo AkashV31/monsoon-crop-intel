@@ -34,11 +34,13 @@ RANK = {"ok": 0, "n/a": 0, "warn": 1, "alert": 2}
 
 
 def worst(statuses) -> str:
+    """Most severe of a list of ok / warn / alert statuses (ok if empty)."""
     statuses = [s for s in statuses if s in RANK]
     return max(statuses, key=RANK.get) if statuses else "ok"
 
 
 def mon_dir():
+    """Monitoring output folder (created if missing)."""
     d = PROJECT_ROOT / get_settings()["monitoring"]["dir"]
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -46,6 +48,7 @@ def mon_dir():
 
 # ------------------------------------------------------------------ sections
 def freshness(today: date) -> pd.DataFrame:
+    """Age of the newest row in each source, flagged when older than its limit."""
     lim = get_settings()["monitoring"]["freshness_days"]
     newest = {
         "rain_daily": query("SELECT MAX(date) FROM clean.rain_state_daily").iloc[0, 0],
@@ -64,6 +67,7 @@ def freshness(today: date) -> pd.DataFrame:
 
 
 def data_quality() -> tuple[pd.DataFrame, str]:
+    """Failed data-quality checks from the last pipeline run and the overall status."""
     dq = query("SELECT * FROM quality.results")
     failed = dq[~dq.passed]
     status = "alert" if (failed.severity == "error").any() else "warn" if len(failed) else "ok"
@@ -84,6 +88,7 @@ def drift_section(ys: YieldService, season: int, cfg: dict
 
 
 def performance_section(cfg: dict) -> dict[str, Any]:
+    """Backtest error by year and live error on seasons forecast before their data arrived."""
     s = get_settings()
     model_col = s["serving"]["backtest_column"]
     bt = query(f"SELECT crop_year, yield_t_ha, {model_col}, pred_persistence FROM analytics.model_backtest_phase4")
@@ -134,6 +139,7 @@ def _fmt(df: pd.DataFrame, floatfmt: str = ".3f") -> str:
 
 
 def run(log_new_forecasts: bool = False, data_version: str = "manual", today: date | None = None) -> dict[str, Any]:
+    """Run every monitoring check, write the report files, and return the summary dict."""
     s = get_settings()
     mcfg = s["monitoring"]
     today = today or date.today()
@@ -200,6 +206,7 @@ def run(log_new_forecasts: bool = False, data_version: str = "manual", today: da
 
 
 def main() -> int:
+    """CLI entry point. Exit code 0 always; read the status in the report."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--log-forecasts", action="store_true", help="append next-season forecasts to the log")
     args = parser.parse_args()

@@ -30,9 +30,11 @@ class LLMClient(Protocol):
 
     model: str
 
-    def generate_json(self, system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]: ...
+    def generate_json(self, system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]:
+        """Return the model's answer parsed as JSON matching `schema`; raise LLMError on any failure."""
 
-    def generate_text(self, system: str, user: str) -> str: ...
+    def generate_text(self, system: str, user: str) -> str:
+        """Return the model's plain-text answer; raise LLMError on any failure."""
 
 
 class AnthropicLLM:
@@ -85,6 +87,7 @@ class AnthropicLLM:
         return text
 
     def generate_json(self, system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]:
+        """Return the model's answer parsed as JSON matching `schema`; raise LLMError on any failure."""
         text = self._call(system, user, {"type": "json_schema", "schema": schema})
         try:
             return json.loads(text)
@@ -92,6 +95,7 @@ class AnthropicLLM:
             raise LLMError("The model returned invalid JSON.") from e
 
     def generate_text(self, system: str, user: str) -> str:
+        """Return the model's plain-text answer; raise LLMError on any failure."""
         return self._call(system, user, None).strip()
 
 
@@ -189,6 +193,7 @@ class GoogleLLM:
         return text
 
     def generate_json(self, system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]:
+        """Return the model's answer parsed as JSON matching `schema`; raise LLMError on any failure."""
         text = self._call(system, user, schema)
         try:
             return json.loads(text)
@@ -196,6 +201,7 @@ class GoogleLLM:
             raise LLMError("The model returned invalid JSON.") from e
 
     def generate_text(self, system: str, user: str) -> str:
+        """Return the model's plain-text answer; raise LLMError on any failure."""
         return self._call(system, user, None).strip()
 
 

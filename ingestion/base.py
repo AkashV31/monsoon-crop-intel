@@ -54,9 +54,11 @@ def http_get(url: str, params: dict[str, Any] | None = None, stream: bool = Fals
             # 4xx (except 429 rate-limit) means our request is wrong: retrying won't help.
             if status is not None and 400 <= status < 500 and status != 429:
                 body = exc.response.text[:300]
+                log.error("GET %s returned HTTP %s (not retried): %s", url, status, body)
                 raise RuntimeError(f"HTTP {status} for {url}: {body}") from exc
             log.warning("GET %s failed (attempt %d/%d): %s", url, attempt, cfg["max_retries"], exc)
             time.sleep(cfg["backoff_seconds"] * attempt)
+    log.error("GET %s failed after %d attempts: %s", url, cfg["max_retries"], last_error)
     raise RuntimeError(f"Download failed after retries: {url}") from last_error
 
 

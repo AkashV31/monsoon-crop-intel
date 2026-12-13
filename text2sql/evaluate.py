@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 from dataclasses import dataclass
 
@@ -23,9 +24,12 @@ from common.logging_setup import setup_logging
 from text2sql.llm import LLMError, get_llm
 from text2sql.service import ask, connect_readonly
 
+log = logging.getLogger("text2sql.evaluate")
+
 
 @dataclass(frozen=True)
 class Case:
+    """One evaluation question with its gold SQL (None when the right answer is a refusal)."""
     question: str
     gold_sql: str | None = None      # None = the correct behaviour is to refuse
     kind: str = "answer"             # answer | refuse
@@ -95,6 +99,7 @@ def matches(gold: pd.DataFrame, rows: list[dict]) -> bool:
 
 
 def gold_results() -> dict[str, pd.DataFrame]:
+    """Run every gold query once to get the expected rows."""
     con = connect_readonly()
     try:
         return {c.question: con.execute(c.gold_sql).df() for c in CASES if c.gold_sql}
@@ -103,6 +108,7 @@ def gold_results() -> dict[str, pd.DataFrame]:
 
 
 def table_sizes() -> dict[str, int]:
+    """Row count of every allow-listed table (compared before/after to prove nothing was modified)."""
     con = connect_readonly()
     try:
         return {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
@@ -112,6 +118,7 @@ def table_sizes() -> dict[str, int]:
 
 
 def main() -> int:
+    """Score the configured LLM on all cases and write the results to docs/results."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--gold-only", action="store_true", help="only run the gold SQL (no LLM)")
     args = parser.parse_args()
@@ -124,7 +131,7 @@ def main() -> int:
     try:
         llm = get_llm()
     except LLMError as e:
-        print(f"LLM not configured: {e}", file=sys.stderr)
+        log.error("LLM not configured: %s", e)   # e.g. no LLM_API_KEY in .env
         return 2
 
     before = table_sizes()

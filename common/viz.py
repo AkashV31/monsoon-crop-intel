@@ -24,7 +24,6 @@ NEUTRAL = "#c2c2c2"   # context / "other" marks
 # Diverging: dry (red) <- grey -> wet (blue). Rain deficit reads warm, surplus reads cool.
 DIVERGING = LinearSegmentedColormap.from_list(
     "dry_wet", ["#a3292a", "#ec4647", "#f5a3a3", "#efefef", "#9dc8f7", "#338ced", "#0f4a96"])
-SEQUENTIAL = LinearSegmentedColormap.from_list("blue_seq", ["#cce3fd", "#6aabf1", "#257de0", "#0e3d7e"])
 
 
 def apply() -> None:

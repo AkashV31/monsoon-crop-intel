@@ -149,6 +149,7 @@ def comparison(pred: pd.DataFrame, reps: int, seed: int) -> pd.DataFrame:
 
 # ---------------------------------------------------------------- figures
 def figures(hist, comp, lstm_curves, fuzzy_model, bands, metrics, fig_dir) -> None:
+    """Draw and save the Phase 4 charts (tuning convergence, model comparison, LSTM, fuzzy)."""
     viz.apply()
 
     # 1. Tuning convergence
@@ -249,6 +250,7 @@ def figures(hist, comp, lstm_curves, fuzzy_model, bands, metrics, fig_dir) -> No
 
 # ---------------------------------------------------------------- main
 def main() -> None:
+    """Run Phase 4: tuning comparison, LSTM, fuzzy drought risk; save results and figures."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reuse-tuning", action="store_true", help="reuse the saved tuning history")
     args = parser.parse_args()

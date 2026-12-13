@@ -25,6 +25,7 @@ STATE: dict[str, Any] = {}
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    """Load the yield model once at startup and keep it in STATE for every request."""
     setup_logging()
     t0 = time.perf_counter()
     STATE["yield"] = svc.YieldService()
@@ -38,14 +39,26 @@ app = FastAPI(title="Monsoon & Crop Yield Intelligence API", version="1.0.0", li
                           "questions over Indian rainfall, crop and CPI data (all real public data).")
 
 
+# ------------------------------------------------------------------ error handling
+# Expected errors (bad input, unknown state/crop) become 4xx with a readable message and a WARNING log line.
+# Anything else is a bug or an outage: it is logged with the full traceback and returned as a generic 500,
+# so internal details (paths, SQL, stack frames) never reach the client.
 @app.exception_handler(svc.NotFoundError)
-async def _not_found(_: Request, e: svc.NotFoundError) -> JSONResponse:
+async def _not_found(req: Request, e: svc.NotFoundError) -> JSONResponse:
+    log.warning("404 %s %s: %s", req.method, req.url.path, e)
     return JSONResponse(status_code=404, content={"detail": str(e)})
 
 
 @app.exception_handler(svc.BadRequestError)
-async def _bad_request(_: Request, e: svc.BadRequestError) -> JSONResponse:
+async def _bad_request(req: Request, e: svc.BadRequestError) -> JSONResponse:
+    log.warning("400 %s %s: %s", req.method, req.url.path, e)
     return JSONResponse(status_code=400, content={"detail": str(e)})
+
+
+@app.exception_handler(Exception)
+async def _unhandled(req: Request, e: Exception) -> JSONResponse:
+    log.exception("Unhandled error on %s %s", req.method, req.url.path)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error; see the API logs."})
 
 
 def _records(df) -> list[dict[str, Any]]:
@@ -54,6 +67,7 @@ def _records(df) -> list[dict[str, Any]]:
 
 # ------------------------------------------------------------------ request / response models
 class YieldRequest(BaseModel):
+    """Body of POST /predict/yield. Omit monsoon_dep_pct to use observed rainfall."""
     state: str = Field(examples=["Punjab"])
     crop: str = Field(examples=["Rice"])
     crop_year: int = Field(examples=[2023], description="Season start year (2023 = 2023-24).")
@@ -63,6 +77,7 @@ class YieldRequest(BaseModel):
 
 
 class YieldResponse(BaseModel):
+    """Forecast plus the context needed to judge it (trend, last year, backtest error)."""
     state: str
     crop: str
     crop_year: int
@@ -79,6 +94,7 @@ class YieldResponse(BaseModel):
 
 
 class DroughtScenario(BaseModel):
+    """Body of POST /drought-risk/scenario: a rainfall what-if for the fuzzy model."""
     seasonal_dep: float = Field(ge=-100, le=150, examples=[-30.0], description="Jun-Sep departure (%)")
     worst_month_dep: float = Field(ge=-100, le=150, examples=[-60.0], description="Driest month's departure (%)")
     sensitivity: float | None = Field(default=None, ge=-1, le=1,
@@ -87,18 +103,21 @@ class DroughtScenario(BaseModel):
 
 
 class AskRequest(BaseModel):
+    """Body of POST /ask: one plain-English question about the warehouse."""
     question: str = Field(min_length=1, examples=["Which 5 states had the biggest monsoon deficit in 2023?"])
 
 
 # ------------------------------------------------------------------ endpoints
 @app.get("/health", tags=["meta"])
 def health() -> dict[str, Any]:
+    """Liveness probe used by the Docker healthcheck; reports which model is loaded."""
     ys = STATE.get("yield")
     return {"status": "ok" if ys else "starting", "model": ys.cfg["yield_model_label"] if ys else None}
 
 
 @app.get("/meta/states", tags=["meta"])
 def meta_states() -> list[str]:
+    """All state names known to the warehouse."""
     return svc.states()
 
 
@@ -144,6 +163,7 @@ def get_cluster(state: str) -> dict[str, Any]:
 
 @app.get("/dashboard/kpis", tags=["dashboard"])
 def dashboard_kpis() -> dict[str, Any]:
+    """Headline numbers for the dashboard header (latest season)."""
     return svc.kpis()
 
 
@@ -190,17 +210,19 @@ def ask_data(req: AskRequest) -> dict[str, Any]:
     from text2sql.service import ask
 
     try:
-        llm = STATE.get("llm") or get_llm()
+        llm = STATE.get("llm") or get_llm()   # built once, then reused across requests
     except LLMError as e:
+        log.error("/ask unavailable - LLM not configured: %s", e)
         raise HTTPException(503, str(e)) from e
     STATE["llm"] = llm
-    res = ask(req.question, llm)
+    res = ask(req.question, llm)   # never raises: failures come back as res.status == "error"
     if res.status == "error" and "credentials" in res.answer.lower():
         raise HTTPException(503, res.answer)
     return res.to_dict()
 
 
 def main() -> None:
+    """Run the API with uvicorn using host/port from settings.yaml."""
     import uvicorn
 
     s = get_settings()["serving"]

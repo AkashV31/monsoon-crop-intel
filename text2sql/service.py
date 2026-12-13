@@ -90,6 +90,7 @@ class AskResult:
     warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
+        """Plain dict for JSON responses."""
         return asdict(self)
 
 
@@ -244,5 +245,7 @@ def ask(question: str, llm: LLMClient) -> AskResult:
             result.status = "ok"
             return result
     except LLMError as e:
+        # Provider problems (auth, quota, refusal, truncation) end the request but are reported, not raised.
+        log.error("LLM call failed for question %r: %s", question[:120], e)
         result.status, result.answer = "error", str(e)
     return result

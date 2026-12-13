@@ -35,13 +35,6 @@ def _scalar(con: duckdb.DuckDBPyConnection, sql: str) -> float:
     return float(value) if value is not None else float("nan")
 
 
-def table_exists(con: duckdb.DuckDBPyConnection, qualified: str) -> bool:
-    """Return True if ``schema.table`` exists."""
-    schema, table = qualified.split(".")
-    return bool(_scalar(con, f"SELECT COUNT(*) FROM information_schema.tables "
-                             f"WHERE table_schema = '{schema}' AND table_name = '{table}'"))
-
-
 def check_min_rows(con, table: str, minimum: int, severity: str = "error") -> CheckResult:
     """Table must have at least ``minimum`` rows."""
     n = _scalar(con, f"SELECT COUNT(*) FROM {table}")
