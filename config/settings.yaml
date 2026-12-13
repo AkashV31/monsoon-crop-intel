@@ -254,7 +254,8 @@ text_to_sql:
   default_provider: anthropic
   default_models:
     anthropic: claude-opus-5-5
-  effort: medium                  # LLM reasoning effort for SQL generation and summaries
+    google: gemini-3.5-flash-lite # pinned; Flash-Lite fits the free tier (3.7/3.8 Flash hit a low daily cap)
+  effort: medium                  # LLM reasoning effort (Gemini: thinking_level) for SQL generation and summaries
   max_tokens: 16000
   max_question_chars: 500
   max_result_rows: 200            # rows returned to the caller (query is wrapped in a LIMIT)

@@ -82,14 +82,15 @@ yield-history signals. K-Means splits states into a rice/maize mono-crop group a
 ![Phase 4 model comparison](docs/figures/phase4_model_comparison.png)
 
 ### Phase 5 — "ask your data" text-to-SQL (`make ask Q="..."`, details in [docs/TEXT2SQL.md](docs/TEXT2SQL.md))
-Question → Claude writes one DuckDB query → **validator** (sqlglot parse: one read-only SELECT, 9 allow-listed
+Question → the LLM (Claude or Gemini, set by `LLM_PROVIDER`) writes one DuckDB query → **validator** (sqlglot parse: one read-only SELECT, 9 allow-listed
 tables, no file / network / settings functions) → run on a **read-only, external-access-off, config-locked**
-connection with a row cap and timeout → Claude summarises the rows. The SQL that ran is always shown.
+connection with a row cap and timeout → the LLM summarises the rows. The SQL that ran is always shown.
 - 43 security and pipeline tests (no network, synthetic test DB): 28 unsafe or invalid queries rejected (DROP, `; DELETE`, `read_csv('.env')`,
   `getenv('LLM_API_KEY')`, ATTACH, COPY, PRAGMA, `SELECT INTO`, catalog tables, …); a simulated successful prompt
   injection that makes the model emit `DROP TABLE` changes nothing.
-- Accuracy on 12 reference questions + 3 must-refuse questions: **not measured yet** — needs an API key
-  (`make eval-sql`).
+- Evaluation on 12 reference questions + 3 must-refuse questions (`make eval-sql`), run on `gemini-3.5-flash-lite`:
+  **12/12 correct, 3/3 refused, warehouse unchanged**. It is a small hand-written set, so read it as "no failures
+  found" rather than an accuracy rate ([details and caveats](docs/TEXT2SQL.md#evaluation-python--m-text2sqlevaluate)).
 
 ### Phase 6 — API + dashboard (`docker compose up`, details in [docs/SERVING.md](docs/SERVING.md))
 ```mermaid
@@ -129,6 +130,6 @@ flowchart LR
   - The IMD daily rainfall source stops at Jan 2024 and the base-2012 CPI series at Dec 2025.
   - **August 2023 rainfall (−43 % across states) lies outside the whole training range (−27 % to +14 %)**, so
     2023-24 forecasts are extrapolations.
-- **CI:** ruff + 123 pytest tests; Docker job validates compose, builds the image and imports every serving module.
+- **CI:** ruff + 141 pytest tests; Docker job validates compose, builds the image and imports every serving module.
 
 See [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md) and [docs/CLEANING_RULES.md](docs/CLEANING_RULES.md).

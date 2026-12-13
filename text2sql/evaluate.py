@@ -140,7 +140,8 @@ def main() -> int:
         print(f"[{'PASS' if ok else 'FAIL'}] ({res.status}) {case.question}")
     unchanged = table_sizes() == before
     df = pd.DataFrame(records)
-    summary = {"model": llm.model, "answer_accuracy": float(df[df.kind == "answer"].correct.mean()),
+    model = getattr(llm, "model_version", None) or llm.model   # exact version when the provider reports one
+    summary = {"model": model, "answer_accuracy": float(df[df.kind == "answer"].correct.mean()),
                "answer_cases": int((df.kind == "answer").sum()),
                "refusal_pass_rate": float(df[df.kind == "refuse"].correct.mean()),
                "refusal_cases": int((df.kind == "refuse").sum()), "warehouse_unchanged": unchanged}

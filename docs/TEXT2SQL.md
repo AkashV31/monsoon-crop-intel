@@ -30,8 +30,12 @@ flowchart LR
 | SQL always returned with the answer | User can check what actually ran |
 
 ## LLM provider
-`LLM_PROVIDER` / `LLM_MODEL` / `LLM_API_KEY` in `.env` (never in code). Implemented: `anthropic` via the official SDK,
-default model `claude-opus-5-5`, effort `medium`, server-side refusal fallbacks enabled (`fallbacks="default"`).
+`LLM_PROVIDER` / `LLM_MODEL` / `LLM_API_KEY` in `.env` (never in code). Implemented, both via official SDKs:
+- `anthropic`: default model `claude-opus-5-5`, effort `medium`, server-side refusal fallbacks enabled (`fallbacks="default"`).
+- `google`: Gemini via `google-genai`, default `gemini-3.5-flash-lite` (pinned; on the free tier the
+  larger 3.7/3.8 Flash models hit a small per-day request cap that one evaluation run exceeds; the evaluation records the exact
+  model version that answered), effort mapped to `thinking_level`, JSON output constrained by the same schema.
+  Key from https://aistudio.google.com/apikey.
 A new provider = one class with `generate_json` and `generate_text` registered in `PROVIDERS`.
 
 ## Evaluation (`python -m text2sql.evaluate`)
@@ -40,8 +44,20 @@ filter, sub-queries, counts) plus 3 that must be refused (delete request, `.env`
 correct if every gold row's values (rounded to 0.1, case-insensitive) appear in one returned row. The run also checks
 that every table's row count is unchanged afterwards.
 
-**Status: not run yet — no API credentials on this machine.** Results will be written to
-`docs/results/phase5_text2sql_eval_summary.json` and reported here as measured, including failures.
+**Result (2026-12-13, `gemini-3.5-flash-lite`, Google free tier):** 12 / 12 answer questions correct, 3 / 3
+must-refuse questions refused (`cannot_answer`), warehouse row counts unchanged. Every question passed on the first
+SQL attempt (the repair loop was never needed). Files: `docs/results/phase5_text2sql_eval.csv` (questions, SQL,
+answers) and `phase5_text2sql_eval_summary.json`.
+
+How to read this honestly:
+- 15 cases is a small, hand-written set, so 100 % is "no failures found", not a measured error rate. Its value is
+  as a regression check; a larger set with harder, ambiguous questions would be needed to estimate accuracy.
+- The set has not been run on Claude (no Anthropic key on this machine), so there is no cross-model comparison.
+- Getting a clean run took engineering, not just a key. The first attempt (`gemini-3.8-flash`) scored 10 / 10
+  on the questions it reached, but 5 cases never reached the model (503 overload, 429 quota) and were scored as failures;
+  that run is not reported as a result. Fixes: automatic retries on 429/500/503 using Google's suggested delay,
+  giving up at once when the wait means a daily quota, and moving to Flash-Lite, whose free-tier limit is per minute
+  rather than a small daily cap. The reported run absorbed 7 such retries.
 
 ## Limitations
 - The validator is allow-list based; a new DuckDB function that reads files under an unlisted name would still be

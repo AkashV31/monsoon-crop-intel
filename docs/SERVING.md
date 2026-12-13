@@ -37,6 +37,13 @@ rainfall is observed. Years ≤ 2022 were in the training data and are flagged `
 - **Docker**: one image with two targets. `runtime` (no PyTorch, serving only) and `pipeline` (adds CPU PyTorch to
   rebuild data and models). Secrets come only from `.env` via `env_file`.
 
+## Verified locally (2026-12-13)
+`docker compose up -d --build` on Windows (Docker Desktop, WSL 2): the API reports healthy and lists 14 endpoints. `/predict/yield`
+(Punjab rice 2023: 4.52 t/ha) and `/ask` (Gemini 3.5 Flash-Lite, from `.env`) answered from inside the container,
+and all 6 dashboard tabs rendered without errors. This run found a real bug that the CI build job could not catch:
+`streamlit run app/dashboard.py` imported the copy of the code pip installed in `site-packages`, so the dashboard
+looked for `config/settings.yaml` there and crashed. Fixed by `ENV PYTHONPATH=/app` in the Dockerfile.
+
 ## Limitations
 - Forecasts are state-level kharif yields; ±9-35 % typical error depending on crop (cotton worst).
 - The what-if applies one departure to all four months; real monsoons are uneven.

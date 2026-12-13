@@ -1,0 +1,8 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "answer_accuracy": 1.0,
+  "answer_cases": 12,
+  "refusal_pass_rate": 1.0,
+  "refusal_cases": 3,
+  "warehouse_unchanged": true
+}

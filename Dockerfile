@@ -17,6 +17,10 @@ RUN pip install ".[app]"
 COPY config ./config
 COPY sql ./sql
 COPY docs/results ./docs/results
+# Import the code from /app (where config/, sql/ and data/ live), not the copy pip put in site-packages:
+# `streamlit run app/dashboard.py` does not put /app on sys.path, so without this the dashboard
+# resolved PROJECT_ROOT to site-packages and could not find config/settings.yaml.
+ENV PYTHONPATH=/app
 RUN useradd --create-home appuser && mkdir -p data logs models/artifacts && chown -R appuser /app
 USER appuser
 EXPOSE 8000 8501

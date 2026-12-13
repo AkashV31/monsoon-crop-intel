@@ -19,20 +19,23 @@ Every number below comes from a run recorded in `docs/results/` or the docs it l
   The fuzzy score's "severe" band had a 61 % yield-loss rate vs 22 % for "low".
 
 **LLM / applied AI**
-- Built a natural-language-to-SQL feature on Claude, with defence-in-depth against destructive SQL and
-  prompt injection:
+- Built a provider-agnostic natural-language-to-SQL feature (Claude or Gemini via one interface), with
+  defence-in-depth against destructive SQL and prompt injection:
   - a sqlglot-based validator (read-only, allow-listed tables, no file/env functions)
   - a read-only, external-access-off DuckDB connection
   - structured JSON output
-  - 43 tests, including 28 rejected attack queries and a simulated successful injection that changed nothing.
+  - 43 tests, including 28 rejected attack queries and a simulated successful injection that changed nothing
+  - on a 15-case reference set (Gemini 3.5 Flash-Lite) it answered 12/12 and refused all 3 unsafe or
+    off-topic requests, with the warehouse unchanged.
 
 **Engineering / MLOps**
 - Shipped a FastAPI service (14 endpoints: forecasts, rainfall what-ifs, drought risk, clusters, ask-your-data)
-  and a 6-tab Streamlit dashboard, containerised with Docker Compose. CI runs ruff, 123 pytest tests and a
+  and a 6-tab Streamlit dashboard, containerised with Docker Compose. CI runs ruff, 141 pytest tests and a
   Docker build.
 - Automated a weekly refresh with rollback on failed quality checks and retraining only when new seasons
   arrive, plus monitoring of freshness, drift (PSI/KS and a season-level anomaly test) and live forecast error.
   The first run flagged August 2023 rainfall (−43 %) as outside the entire training range.
 
-_Not yet claimable:_ text-to-SQL accuracy (needs an API key: `python -m text2sql.evaluate`), and a verified
-`docker compose up` on this machine (blocked by Windows virtualization; the CI Docker job covers the build).
+_Verified 2026-12-13:_ `docker compose up` runs the API (healthy, 14 endpoints, forecasts and `/ask` answered) and the
+6-tab dashboard locally. Be careful with the text-to-SQL result: 15 hand-written cases is a regression check, not an accuracy
+estimate.

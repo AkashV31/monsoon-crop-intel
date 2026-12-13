@@ -48,8 +48,9 @@ Full (~25 min, reruns 600 tuning evaluations):
 Saved: `docs/results/phase4_results.md`, `docs/figures/phase4_*.png`, `analytics.drought_risk` in DuckDB.
 
 ## 5b. Phase 5 — ask your data in plain English
-Needs Claude credentials. Either sign in once with the Anthropic CLI (`ant auth login`), or copy
-`.env.example` to `.env` and put your key after `LLM_API_KEY=` (never commit `.env`; it is git-ignored).
+Needs an LLM key. Copy `.env.example` to `.env`, set `LLM_PROVIDER` (`anthropic` or `google`) and put the key
+after `LLM_API_KEY=` (never commit `.env`; it is git-ignored). Claude keys: console.anthropic.com (or sign in with
+`ant auth login` and leave the key blank). Gemini keys: https://aistudio.google.com/apikey.
 ```powershell
 .\.venv\Scripts\python -m text2sql "Which 5 states had the biggest monsoon deficit in 2023?"
 ```

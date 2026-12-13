@@ -3,6 +3,7 @@
 Only two operations are needed, so any provider fits behind this small interface:
   * ``generate_json(system, user, schema)`` -> dict matching a JSON schema
   * ``generate_text(system, user)``         -> str
+Implemented: ``anthropic`` (Claude) and ``google`` (Gemini).
 To add a provider, implement :class:`LLMClient` and register it in ``PROVIDERS``.
 """
 
@@ -11,6 +12,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+import time
 from typing import Any, Protocol
 
 from common.config import get_settings
@@ -92,7 +95,111 @@ class AnthropicLLM:
         return self._call(system, user, None).strip()
 
 
-PROVIDERS = {"anthropic": AnthropicLLM}
+class GoogleLLM:
+    """Gemini via Google's official ``google-genai`` SDK (Gemini Developer API).
+
+    Credentials: ``LLM_API_KEY`` if set, otherwise the SDK's normal resolution
+    (GEMINI_API_KEY / GOOGLE_API_KEY). Get a key at https://aistudio.google.com/apikey.
+    ``effort`` maps to Gemini's ``thinking_level`` (low / medium / high).
+    """
+
+    def __init__(self, model: str, api_key: str | None, effort: str, max_tokens: int) -> None:
+        import httpx
+        from google import genai  # lazy import, like the Anthropic client
+        from google.genai import errors, types
+
+        self._errors, self._types, self._httpx = errors, types, httpx
+        try:
+            self.client = genai.Client(api_key=api_key) if api_key else genai.Client()
+        except ValueError as e:   # raised by the SDK when no API key can be found
+            raise LLMError("No LLM credentials found. Set LLM_API_KEY in .env (or GEMINI_API_KEY).") from e
+        self.model, self.max_tokens = model, max_tokens
+        level = effort.strip().upper()
+        self.thinking_level = level if level in types.ThinkingLevel.__members__ else None
+        self.model_version: str | None = None   # exact model that answered (aliases like *-latest resolve here)
+        self.sleep = time.sleep                  # replaced in tests
+
+    RETRY_CODES = (429, 500, 503)          # per-minute quota / temporary overload: worth waiting for
+    RETRY_DELAYS = (10, 30, 60, 60)        # seconds; a server-suggested retryDelay takes precedence
+    MAX_WAIT = 120                         # a longer suggested wait means a daily quota: give up instead
+
+    @staticmethod
+    def _suggested_delay(err: Exception) -> float | None:
+        """The RetryInfo delay Google attaches to 429s (e.g. "retryDelay": "17s"), if any."""
+        m = re.search(r"retryDelay['\"]?\s*:\s*['\"](\d+(?:\.\d+)?)s", str(getattr(err, "details", "")) + str(err))
+        return float(m.group(1)) if m else None
+
+    def _generate(self, config: dict[str, Any], user: str):
+        """generate_content with waits and retries on 429/500/503; other errors are raised at once."""
+        errors, types = self._errors, self._types
+        for attempt in range(len(self.RETRY_DELAYS) + 1):
+            try:
+                return self.client.models.generate_content(
+                    model=self.model, contents=user, config=types.GenerateContentConfig(**config),
+                )
+            except errors.APIError as e:
+                if getattr(e, "code", None) not in self.RETRY_CODES or attempt == len(self.RETRY_DELAYS):
+                    raise
+                delay = self._suggested_delay(e) or self.RETRY_DELAYS[attempt]
+                if delay > self.MAX_WAIT:
+                    raise LLMError(f"Gemini quota exhausted (server asks to wait {delay / 3600:.1f} h); "
+                                   "likely the free tier's daily limit - try again after it resets.") from e
+                log.warning("Gemini %s (%s); retry %d in %.0fs", e.code, getattr(e, "status", ""), attempt + 1, delay)
+                self.sleep(delay)
+        raise AssertionError("unreachable")
+
+    def _call(self, system: str, user: str, schema: dict | None) -> str:
+        errors, types, httpx = self._errors, self._types, self._httpx
+        config: dict[str, Any] = {"system_instruction": system, "max_output_tokens": self.max_tokens}
+        if self.thinking_level:
+            config["thinking_config"] = types.ThinkingConfig(thinking_level=self.thinking_level)
+        if schema is not None:
+            config["response_mime_type"] = "application/json"
+            config["response_json_schema"] = schema
+        try:
+            response = self._generate(config, user)
+        except errors.APIError as e:
+            code = getattr(e, "code", None)
+            if code == 400 and self.thinking_level and "thinking" in str(e).lower():
+                log.warning("Model %s rejected thinking_level=%s; using its default.", self.model, self.thinking_level)
+                self.thinking_level = None   # not every Gemini model accepts every level
+                return self._call(system, user, schema)
+            if code in (401, 403) or (code == 400 and "API key" in str(e)):
+                raise LLMError("LLM authentication failed - check LLM_API_KEY in .env.") from e
+            if code == 429:
+                raise LLMError("LLM rate limit or free-tier quota still exceeded after retries.") from e
+            if code == 404:
+                raise LLMError(f"Gemini model '{self.model}' not found - check LLM_MODEL in .env.") from e
+            raise LLMError(f"LLM API error {code}: {getattr(e, 'message', e)}") from e
+        except httpx.TransportError as e:   # google-genai talks to the API over httpx
+            raise LLMError("Could not reach the LLM API (network error).") from e
+        self.model_version = response.model_version or self.model_version
+        feedback = response.prompt_feedback
+        if feedback is not None and feedback.block_reason:
+            raise LLMError("The model declined this request.")
+        candidate = response.candidates[0] if response.candidates else None
+        reason = candidate.finish_reason if candidate else None
+        if reason == types.FinishReason.MAX_TOKENS:
+            raise LLMError("The model's answer was cut off (max_tokens).")
+        if reason is not None and reason not in (types.FinishReason.STOP, types.FinishReason.FINISH_REASON_UNSPECIFIED):
+            raise LLMError("The model declined this request.")
+        text = response.text
+        if not text:
+            raise LLMError("The model returned no text.")
+        return text
+
+    def generate_json(self, system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]:
+        text = self._call(system, user, schema)
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError as e:
+            raise LLMError("The model returned invalid JSON.") from e
+
+    def generate_text(self, system: str, user: str) -> str:
+        return self._call(system, user, None).strip()
+
+
+PROVIDERS = {"anthropic": AnthropicLLM, "google": GoogleLLM}
 
 
 def get_llm() -> LLMClient:
