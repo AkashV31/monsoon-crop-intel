@@ -5,6 +5,7 @@
 ![DuckDB](https://img.shields.io/badge/warehouse-DuckDB-yellow)
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688)
 ![Docker](https://img.shields.io/badge/deploy-Docker%20Compose-2496ED)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 An end-to-end data platform that measures how much India's south-west monsoon drives kharif crop yields and forecasts
 next season's state-level yields from rainfall and yield history. It covers the full lifecycle: ingestion from public
@@ -27,6 +28,7 @@ are synthetic, and they are labelled as such.
 - [Testing and CI](#testing-and-ci)
 - [Limitations](#limitations)
 - [Documentation](#documentation)
+- [License](#license)
 
 ## Key results
 
@@ -238,3 +240,7 @@ use small synthetic fixtures and mocked LLM responses, so they need no network, 
 | [TEXT2SQL](docs/TEXT2SQL.md) | Ask-your-data design, security layers and evaluation |
 | [SERVING](docs/SERVING.md) | API and dashboard design, Docker setup |
 | [MONITORING](docs/MONITORING.md) | Weekly refresh, monitoring checks and the first live run |
+
+## License
+
+The code is released under the [MIT License](LICENSE). The datasets belong to their publishers (IMD, the Ministry of Agriculture, MoSPI, Open-Meteo) and are covered by their own terms; see [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
