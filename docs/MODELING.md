@@ -32,7 +32,7 @@ Model-vs-baseline differences use a paired bootstrap that resamples whole state-
 See the README table and [results/phase3_results.md](results/phase3_results.md) for every number.
 
 ### Findings to state plainly
-1. **Random forest is the best model** (MAPE 18.5 %, area-weighted 11.8 %). It beats the causal-trend baseline
+1. **Random forest is the best Phase 3 model** (Phase 4's tuned XGBoost, 18.2 %, is the one served) (MAPE 18.5 %, area-weighted 11.8 %). It beats the causal-trend baseline
    significantly (−1.9 pp, CI [−3.0, −0.7]) but **not** last year's yield (−1.0 pp, CI [−2.5, +0.5]).
 2. **Rainfall adds no significant skill in pooled models.** Removing all rain features: RF 18.8 % (Δ −0.3 pp,
    CI [−0.9, +0.3]); XGBoost slightly *better* without rain. In deficient years RF gains 1.6 pp from rain, but the

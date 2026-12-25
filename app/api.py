@@ -6,6 +6,7 @@ All data access is read-only. Errors in user input return 400/404 with a readabl
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from contextlib import asynccontextmanager
@@ -16,11 +17,11 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app import services as svc
-from common.config import get_settings
+from common.config import PROJECT_ROOT, get_settings
 from common.logging_setup import setup_logging
 
 log = logging.getLogger("app.api")
-STATE: dict[str, Any] = {}
+STATE: dict[str, Any] = {}   # "yield": YieldService, set at startup; "llm": LLM client, set by the first /ask
 
 
 @asynccontextmanager
@@ -62,6 +63,7 @@ async def _unhandled(req: Request, e: Exception) -> JSONResponse:
 
 
 def _records(df) -> list[dict[str, Any]]:
+    # JSON has no NaN. The cast to object matters: a float column would turn None straight back into NaN.
     return df.astype(object).where(df.notna(), None).to_dict("records")
 
 
@@ -191,10 +193,6 @@ def dashboard_models() -> list[dict[str, Any]]:
 @app.get("/monitoring/summary", tags=["monitoring"])
 def monitoring_summary() -> dict[str, Any]:
     """Latest monitoring result (freshness, data quality, drift, performance) written by the weekly refresh."""
-    import json
-
-    from common.config import PROJECT_ROOT
-
     f = PROJECT_ROOT / get_settings()["monitoring"]["report_json"]
     if not f.exists():
         raise HTTPException(404, "No monitoring run yet. Run: python -m monitoring.run_monitoring")
@@ -206,6 +204,7 @@ def ask_data(req: AskRequest) -> dict[str, Any]:
     """Natural-language question -> validated read-only SQL -> answer. The SQL is always returned.
 
     Returns 503 if no LLM credentials are configured (set LLM_API_KEY in .env)."""
+    # Imported here so the other routes work even if an LLM package is missing.
     from text2sql.llm import LLMError, get_llm
     from text2sql.service import ask
 

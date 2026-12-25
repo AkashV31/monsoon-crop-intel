@@ -36,11 +36,13 @@ flowchart TD
 | Performance — live | First logged forecast for each state-crop-year vs the actual published later | Honest live error: forecasts are logged before actuals exist, and only the first one counts |
 
 Statuses are ok / warn / alert, thresholds in config; the overall status is the worst section.
-The API serves the latest summary at `GET /monitoring/summary` and the dashboard has a Monitoring tab.
+The API serves the latest summary at `GET /monitoring/summary` and the dashboard shows it on the System health page.
 
 ## CI (`.github/workflows/ci.yml`)
 1. `lint-and-test`: ruff + pytest. Tests that need the built warehouse skip themselves.
-2. `docker`: validate `docker-compose.yml`, build the serving image, import every serving module inside it.
+2. `docker`: validate `docker-compose.yml`, build the serving image, import every serving module and start the dashboard inside it.
+
+CI has no warehouse or trained models, so `tests/test_api.py` is skipped there. Run the full suite locally before pushing.
 
 ## First real run — 2026-12-11
 Refresh took 6.3 min: all 4 downloads succeeded, the only new data was 2 days of Open-Meteo weather, so

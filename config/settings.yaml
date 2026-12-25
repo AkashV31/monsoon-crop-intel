@@ -3,7 +3,6 @@
 
 paths:
   raw_dir: data/raw
-  processed_dir: data/processed
   warehouse: data/warehouse.duckdb
   cleaning_log: logs/cleaning_log.csv
   quality_report: logs/data_quality_report.csv
@@ -269,7 +268,7 @@ text_to_sql:
     analytics.national_crop_totals: "All-India totals per crop and crop year (all crops, all seasons): area, production, yield."
     analytics.state_monsoon_rain: "State x year monsoon (Jun-Sep) rainfall: monthly mm, total, normal, departure %, IMD category, source, low-confidence flag. 1901-2023, 2020 missing."
     analytics.state_annual_rain: "State x year annual rainfall and annual normal (mm)."
-    analytics.state_cpi_annual: "State x year CPI inflation (%): rural, urban, combined, rural minus urban gap (pp). 2014-2025."
+    analytics.state_cpi_annual: "State x year CPI inflation (%): rural, urban, combined, rural minus urban gap (pp). 2012-2025 (2011 has index values only)."
     analytics.drought_risk: "State x year fuzzy-logic drought risk score 0-100 and band (low/moderate/high/severe) with its inputs."
     analytics.state_clusters: "K-Means cluster (0/1) of each state with its profile: rainfall normal and variability, crop-mix shares, rain sensitivity, yield volatility."
     analytics.model_backtest: "2015-2022 out-of-sample yield forecasts per state-crop-year: actual yield and each model's prediction (pred_* columns)."
@@ -290,9 +289,9 @@ serving:
   scenario_departure_range: [-100, 150]      # accepted monsoon departure (%) for what-if inputs
   api_host: 0.0.0.0
   api_port: 8000
-  dashboard_port: 8501
   api_url_env: API_URL                       # dashboard reads the API base URL from this env var
-  default_api_url: http://localhost:8000
+  # 127.0.0.1, not localhost: Windows tries IPv6 first for localhost, which adds ~2 s to every call.
+  default_api_url: http://127.0.0.1:8000
 
 # Phase 7: weekly refresh + monitoring
 monitoring:

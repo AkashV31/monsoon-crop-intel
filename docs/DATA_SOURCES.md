@@ -22,7 +22,7 @@ Every downloaded file is recorded in `data/raw/manifest.csv` (URL, timestamp, by
 | Years | Source | `source` value | Trust |
 |---|---|---|---|
 | 1901–2017 | IMD sub-divisional monthly rainfall → state = equal-weighted mean of member subdivisions | `imd_subdivision` | Primary, official |
-| 2018–2023 | IMD daily state file × per-state ratio fitted on the 2009–2017 overlap (monsoon and non-monsoon months separately) | `imd_state_daily_calibrated` | `low_confidence = TRUE` if holdout MAPE > 15 % |
+| 2018–Jan 2024 | IMD daily state file × per-state ratio fitted on the 2009–2017 overlap (monsoon and non-monsoon months separately) | `imd_state_daily_calibrated` | `low_confidence = TRUE` if holdout MAPE > 15 % |
 | (file missing) | IMD daily state file as-is | `imd_state_daily_uncalibrated` | Always `low_confidence = TRUE` |
 
 - Normals for **all** years are the 1961–2010 mean of the subdivision series, so every

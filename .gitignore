@@ -17,4 +17,8 @@ data/monitoring/
 *.egg-info/
 .claude/
 docs/RESUME_BULLETS.md
+# Personal study notes, kept out of the repository
+CONTEXT.md
+docs/ROADMAP.md
+docs/guide/
 build/

@@ -1,7 +1,7 @@
 # Phase 6 — API and dashboard
 
 Code: [`app/services.py`](../app/services.py) (read-only data + model layer), [`app/api.py`](../app/api.py) (FastAPI),
-[`app/dashboard.py`](../app/dashboard.py) (Streamlit). Config: `serving` in `config/settings.yaml`.
+[`app/dashboard.py`](../app/dashboard.py) and [`app/ui/`](../app/ui) (Streamlit). Config: `serving` in `config/settings.yaml`.
 Tests: [`tests/test_api.py`](../tests/test_api.py) (skipped when the warehouse / artifacts are not built, e.g. in CI).
 
 ## Endpoints
@@ -14,6 +14,7 @@ Tests: [`tests/test_api.py`](../tests/test_api.py) (skipped when the warehouse /
 | POST | `/drought-risk/scenario` | `{seasonal_dep, worst_month_dep, sensitivity? \| state}` → score, band, fuzzy memberships |
 | GET | `/clusters`, `/clusters/{state}` | K-Means cluster profiles; a state's cluster and peers |
 | GET | `/dashboard/kpis`, `/dashboard/rainfall`, `/dashboard/models`, `/dashboard/yield-history` | Data for the dashboard |
+| GET | `/monitoring/summary` | Latest monitoring result (404 until monitoring has run once) |
 | POST | `/ask` | Text-to-SQL (Phase 5). 503 with a setup message when no LLM credentials are configured |
 
 Input errors return 400 (out of range) or 404 (unknown state / crop) with a readable `detail`; schema errors return 422.
@@ -32,12 +33,28 @@ rainfall is observed. Years ≤ 2022 were in the training data and are flagged `
 ## Design choices
 - **Dashboard never touches the database**, only the API (`API_URL`), so the two can be deployed separately.
 - **Read-only everywhere**: DuckDB opened `read_only`, data mounted `:ro` in Docker.
-- **Honesty in the UI**: model tab shows naive baselines next to ML models; drought tab states the AUC result;
-  every forecast shows the crop's typical backtest error.
+- **Honesty in the UI**: the Model accuracy page shows naive baselines next to the ML models; the Drought risk page states the
+  AUC result; every forecast shows the crop's typical backtest error.
+- **One colour language**: brown is dry, blue is wet, green is crop yield. Both light and dark palettes were checked for contrast
+  and colour-blind separation.
+- **State tiles instead of a geographic map**: small states stay readable, and no boundary data is needed.
 - **Docker**: one image with two targets. `runtime` (no PyTorch, serving only) and `pipeline` (adds CPU PyTorch to
   rebuild data and models). Secrets come only from `.env` via `env_file`.
 
-## Verified locally (2026-12-13)
+## Dashboard redesign (2026-12-25)
+Six pages with their own addresses replaced the six tabs, with a new layout, colours and state tile maps. Rebuilding it brought
+up problems that the earlier checks had missed:
+- `/dashboard/rainfall?state=...` returned 500 for **every** state, because it selected a column that does not exist in that table.
+  Earlier checks had only used the all-India default, and CI skips the API tests. Fixed, with a regression test.
+- "All India" was offered as a state, which led to a 404. It is now left out of the list.
+- The year 2020 could be selected although it has no rainfall. Only years with data are offered now.
+- An error in one tab left the tabs after it blank. Pages are now independent.
+- Every call took about 2 extra seconds on Windows, because `localhost` tries IPv6 first. The default address is now `127.0.0.1`.
+- A dropped connection to Gemini gave a 500 error on Ask the data. Google's SDK had moved to a new HTTP package whose errors
+  were not caught. It is now retried once and then explained.
+- In Docker, the API showed the monitoring report from the day the image was built. `docs/results` is now mounted.
+
+## Verified in Docker (2026-12-13, before the redesign)
 `docker compose up -d --build` on Windows (Docker Desktop, WSL 2): the API reports healthy and lists 14 endpoints. `/predict/yield`
 (Punjab rice 2023: 4.52 t/ha) and `/ask` (Gemini 3.5 Flash-Lite, from `.env`) answered from inside the container,
 and all 6 dashboard tabs rendered without errors. This run found a real bug that the CI build job could not catch:

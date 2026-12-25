@@ -3,7 +3,7 @@
 Run with ``python -m models.run_phase3``. Writes:
   * analytics.model_features, analytics.model_backtest, analytics.state_clusters (DuckDB)
   * docs/results/*.csv|md (results tables) and docs/figures/phase3_*.png
-  * models/artifacts/*.joblib (final models refit on all years, used by the API in Phase 6)
+  * models/artifacts/*.joblib (final models refit on all years; the API serves the tuned one from Phase 4)
 """
 
 from __future__ import annotations

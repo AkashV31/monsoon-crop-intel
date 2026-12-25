@@ -9,6 +9,7 @@ To add a provider, implement :class:`LLMClient` and register it in ``PROVIDERS``
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import os
@@ -23,6 +24,20 @@ log = logging.getLogger(__name__)
 
 class LLMError(RuntimeError):
     """The model could not produce an answer (refusal, truncation, API/auth failure)."""
+
+
+def _network_errors() -> tuple[type[Exception], ...]:
+    """Connection-failure classes of every HTTP library the Google SDK may use.
+
+    Newer SDK versions use ``httpx2``, a fork of ``httpx`` with its own classes: catching only one lets the other
+    through as an unhandled error."""
+    found = []
+    for name in ("httpx", "httpx2"):
+        try:
+            found.append(importlib.import_module(name).TransportError)
+        except ImportError:
+            continue
+    return tuple(found)
 
 
 class LLMClient(Protocol):
@@ -108,11 +123,10 @@ class GoogleLLM:
     """
 
     def __init__(self, model: str, api_key: str | None, effort: str, max_tokens: int) -> None:
-        import httpx
         from google import genai  # lazy import, like the Anthropic client
         from google.genai import errors, types
 
-        self._errors, self._types, self._httpx = errors, types, httpx
+        self._errors, self._types, self._network = errors, types, _network_errors()
         try:
             self.client = genai.Client(api_key=api_key) if api_key else genai.Client()
         except ValueError as e:   # raised by the SDK when no API key can be found
@@ -134,8 +148,9 @@ class GoogleLLM:
         return float(m.group(1)) if m else None
 
     def _generate(self, config: dict[str, Any], user: str):
-        """generate_content with waits and retries on 429/500/503; other errors are raised at once."""
+        """generate_content with waits and retries on 429/500/503 and one retry of a dropped connection."""
         errors, types = self._errors, self._types
+        dropped = False
         for attempt in range(len(self.RETRY_DELAYS) + 1):
             try:
                 return self.client.models.generate_content(
@@ -150,10 +165,16 @@ class GoogleLLM:
                                    "likely the free tier's daily limit - try again after it resets.") from e
                 log.warning("Gemini %s (%s); retry %d in %.0fs", e.code, getattr(e, "status", ""), attempt + 1, delay)
                 self.sleep(delay)
+            except self._network as e:
+                if dropped:
+                    raise
+                dropped = True
+                log.warning("Connection to Gemini failed (%s); retrying once", type(e).__name__)
+                self.sleep(1)
         raise AssertionError("unreachable")
 
     def _call(self, system: str, user: str, schema: dict | None) -> str:
-        errors, types, httpx = self._errors, self._types, self._httpx
+        errors, types = self._errors, self._types
         config: dict[str, Any] = {"system_instruction": system, "max_output_tokens": self.max_tokens}
         if self.thinking_level:
             config["thinking_config"] = types.ThinkingConfig(thinking_level=self.thinking_level)
@@ -175,7 +196,7 @@ class GoogleLLM:
             if code == 404:
                 raise LLMError(f"Gemini model '{self.model}' not found - check LLM_MODEL in .env.") from e
             raise LLMError(f"LLM API error {code}: {getattr(e, 'message', e)}") from e
-        except httpx.TransportError as e:   # google-genai talks to the API over httpx
+        except self._network as e:
             raise LLMError("Could not reach the LLM API (network error).") from e
         self.model_version = response.model_version or self.model_version
         feedback = response.prompt_feedback

@@ -69,6 +69,18 @@ def test_clusters(client):
     assert client.get("/clusters/Atlantis").status_code == 404
 
 
+def test_rainfall_for_one_state(client):
+    """Regression: this route selected a column that does not exist, so every single state returned 500."""
+    r = client.get("/dashboard/rainfall", params={"state": "Punjab"})
+    assert r.status_code == 200 and {"monsoon_departure_pct", "rain_source"} <= set(r.json()[0])
+    assert client.get("/dashboard/rainfall", params={"state": "Atlantis"}).status_code == 404
+
+
+def test_state_list_holds_only_real_states(client):
+    states = client.get("/meta/states").json()
+    assert len(states) == 36 and "All India" not in states
+
+
 def test_dashboard_endpoints(client):
     assert client.get("/dashboard/kpis").json()["latest_rain_year"] >= 2020
     assert len(client.get("/dashboard/rainfall").json()) > 100

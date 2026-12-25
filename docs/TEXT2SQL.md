@@ -7,13 +7,13 @@ Tests: [`tests/test_text2sql.py`](../tests/test_text2sql.py)
 ```mermaid
 flowchart LR
     Q[Question] --> L{length / injection-phrase check}
-    L --> G[Claude: question in &lt;question&gt; tags + schema -> JSON sql / cannot_answer]
+    L --> G[LLM: question in &lt;question&gt; tags + schema -> JSON sql / cannot_answer]
     G -->|cannot_answer| R[Refusal shown]
     G --> V[validator.py: sqlglot parse]
     V -->|rejected| F[error fed back once] --> G
     V --> X[DuckDB read-only, external access off, config locked, LIMIT, timeout]
     X -->|DB error| F
-    X --> S[Claude: rows in &lt;results&gt; tags -> 2-4 sentence answer]
+    X --> S[LLM: rows in &lt;results&gt; tags -> 2-4 sentence answer]
     S --> A[Answer + SQL + rows]
 ```
 
@@ -22,7 +22,7 @@ flowchart LR
 |---|---|
 | Question length cap (500 chars), flags phrases like "ignore previous" | Oversized prompts; flags (does not trust) obvious injection |
 | Question passed as data in `<question>` tags; rules in the system prompt; `cannot_answer` output | Model asked to do things outside the data |
-| Structured JSON output (`output_config.format` JSON schema) | Free-text replies that smuggle extra statements |
+| JSON output limited to a schema (both providers support this) | Free-text replies that smuggle extra statements |
 | **Validator**: one statement, SELECT/WITH/UNION only, no DDL/DML/COPY/ATTACH/PRAGMA/SET/INSTALL/`SELECT INTO` anywhere in the tree, every table schema-qualified and on the 9-table allow-list, no table functions, no `read_*`/`glob`/`getenv`/`current_setting`/`duckdb_*` functions, no file paths | Destructive SQL, reading `raw.*`, model internals, catalogs, files (`.env`), env vars |
 | **DuckDB connection**: `read_only=True`, `enable_external_access=false`, `lock_configuration=true` | Anything the validator misses: writes, file / network reads and `SET` all fail in the engine itself (tested) |
 | Row cap (200 returned, 50 sent to summary) + 15 s timeout via `interrupt()` | Huge result sets, runaway queries |

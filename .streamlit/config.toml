@@ -1,0 +1,18 @@
+# Dashboard look. Streamlit reads this file from the folder it is started in (the project root, /app in Docker).
+# Colours match app/ui/theme.py, which holds the chart palettes. Change both together.
+
+[theme.light]
+primaryColor = "#0b7a52"              # paddy green: buttons, active page, sliders
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#eef4f1"
+textColor = "#17302a"
+borderColor = "#d5e0db"
+baseRadius = "0.5rem"
+
+[theme.dark]
+primaryColor = "#2fae7d"
+backgroundColor = "#13211f"
+secondaryBackgroundColor = "#1c2e2a"
+textColor = "#e3ece8"
+borderColor = "#31453f"
+baseRadius = "0.5rem"

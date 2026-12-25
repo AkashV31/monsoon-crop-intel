@@ -8,7 +8,7 @@ Checks (all must pass):
   4. Every table referenced is schema-qualified and on the allow-list (CTE names excepted).
   5. No table function or function whose name starts with a denied prefix (read_csv, glob, ...).
 This is layer one. Layer two is the database itself: queries run on a read-only DuckDB
-connection with external access disabled and configuration locked (see executor).
+connection with external access disabled and configuration locked (see ``service.execute``).
 """
 
 from __future__ import annotations

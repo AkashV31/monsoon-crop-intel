@@ -22,6 +22,7 @@ are synthetic, and they are labelled as such.
 - [Architecture](#architecture)
 - [Tech stack](#tech-stack)
 - [Quick start](#quick-start)
+- [Dashboard](#dashboard)
 - [Using the API](#using-the-api)
 - [Project structure](#project-structure)
 - [How it works](#how-it-works)
@@ -109,11 +110,16 @@ see [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md#manual-download-imd-sub-division
 
 **2. Run the API and dashboard**
 
+On Windows, double-click **`run.bat`**. It starts both, picks free ports and opens the browser. No internet or Docker is
+needed; only "Ask the data" calls an online model. [How the app runs](docs/HOW_TO_RUN.md#how-the-app-runs) explains each step.
+
+With Docker:
+
 ```bash
 docker compose up -d --build     # API on http://localhost:8000/docs, dashboard on http://localhost:8501
 ```
 
-Or without Docker: `make api` and, in a second terminal, `make dashboard`.
+Or by hand: `make api` and, in a second terminal, `make dashboard`.
 
 **3. Optional: ask questions in plain English.** Set `LLM_PROVIDER` (`anthropic` or `google`) and `LLM_API_KEY` in
 `.env`, then:
@@ -124,6 +130,21 @@ make ask Q="Which 5 states had the largest monsoon deficit in 2023?"
 
 On Windows without `make`, every target maps to one command listed in the [Makefile](Makefile) and
 [docs/HOW_TO_RUN.md](docs/HOW_TO_RUN.md).
+
+## Dashboard
+
+Six pages, each with its own address. Brown always means dry, blue wet and green crop yield, in both light and dark mode.
+
+| Page | What it answers |
+|---|---|
+| Monsoon | Where did it rain in any year since 1901, and how does each state compare with normal? |
+| Drought risk | Which states were at risk, and what would a different monsoon have meant? |
+| Yield forecast | What yield is expected for a state and crop, with its typical error and a rainfall what-if? |
+| Model accuracy | How far off was each model, next to the naive baselines? |
+| Ask the data | A question in plain English, answered with the SQL that ran |
+| System health | Is the data current, and can the forecasts still be trusted? |
+
+The dashboard only talks to the API, never to the database.
 
 ## Using the API
 
@@ -161,19 +182,21 @@ Every forecast carries the crop's out-of-sample error, so a number is never show
 ├── sql/              Raw-layer DDL and analytics-layer SQL
 ├── models/           Baselines, ML models, ARIMA, LSTM, genetic-algorithm tuning, fuzzy drought model, clustering
 ├── text2sql/         LLM providers, SQL validator, ask-your-data service, evaluation set
-├── app/              FastAPI service, shared service layer, Streamlit dashboard
+├── app/              FastAPI service, shared service layer, Streamlit dashboard (pages, charts and theme in app/ui)
 ├── monitoring/       Drift statistics, performance tracking, monitoring report
+├── scripts/          Local start script behind run.bat, weekly refresh schedule
 ├── common/           Settings loader, logging, chart style
 ├── config/           settings.yaml (all non-secret configuration)
 ├── notebooks/        Exploratory data analysis
-├── tests/            143 pytest tests (synthetic fixtures; no network)
+├── tests/            pytest suite (synthetic fixtures; no network)
 ├── docs/             Documentation, figures and recorded results
+├── run.bat           Starts the app on Windows, also offline
 ├── Dockerfile, docker-compose.yml, Makefile, .github/workflows/ci.yml
 ```
 
 ## How it works
 
-**Data engineering.** Five sources are ingested with retries and a provenance manifest, then cleaned by 39 logged
+**Data engineering.** Five sources are ingested with retries and a provenance manifest, then cleaned by 33 logged
 rules (name harmonisation, unit-slip detection, season mapping) into a layered DuckDB warehouse
 (`raw → clean → analytics`). Rainfall from 1901–2017 comes from official IMD subdivision data. Rainfall from 2018–2023 is
 built from the IMD daily file, calibrated per state against the overlap years (holdout error falls from 14.5 % to 8.1 %)
@@ -196,7 +219,8 @@ yields only, scored on an expanding-window backtest over 2015–2022 with bootst
 | Random forest | 18.5 | −1.9 [−3.0, −0.7] |
 | **XGBoost, GA-tuned (served)** | **18.2** | — |
 
-The gains over naive baselines are real but modest, and rainfall features add no significant skill at state level.
+Random forest beats the trend baseline significantly, but no model is significantly better than simply repeating last
+year's yield (served model: −1.2 pp, 95 % CI [−2.7, +0.4]). Rainfall features add no significant skill at state level.
 The weather signal is real in the EDA but small next to yield history. Details: [MODELING](docs/MODELING.md).
 
 **Ask your data.** The LLM writes one DuckDB query, which must pass a sqlglot validator (single read-only `SELECT`,
@@ -212,12 +236,13 @@ anomaly test) and live error. Details: [MONITORING](docs/MONITORING.md), [SERVIN
 ## Testing and CI
 
 ```bash
-make test     # 143 tests
+make test     # full test suite
 make lint     # ruff, including required docstrings on public functions
 ```
 
 GitHub Actions runs lint and tests on every push, then validates the Compose file and builds the Docker image. Tests
-use small synthetic fixtures and mocked LLM responses, so they need no network, API key or downloaded data.
+use small synthetic fixtures and mocked LLM responses, so they need no network or API key. The API tests also need the built
+warehouse, so CI skips them: run the full suite locally before pushing.
 
 ## Limitations
 

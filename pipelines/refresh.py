@@ -96,7 +96,7 @@ def _retry(fn: Callable[[], Any], what: str, attempts: int = 3, wait_s: float = 
                 raise
             log.warning("%s: warehouse busy (%s); retry %d/%d in %.0fs", what, e, i, attempts - 1, wait_s)
             time.sleep(wait_s)
-    return None
+    raise AssertionError("unreachable")
 
 
 def backup_warehouse(keep: int) -> Path | None:

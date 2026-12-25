@@ -151,7 +151,7 @@ def run(log_new_forecasts: bool = False, data_version: str = "manual", today: da
     num, rain, cat, preds = drift_section(ys, season, mcfg["drift"])
     perf = performance_section(mcfg["performance"])
     n_logged = log_forecasts(preds, data_version) if log_new_forecasts else 0
-    if n_logged:
+    if n_logged:   # recount, so the report includes the forecasts just logged
         perf = performance_section(mcfg["performance"])
 
     drift_status = worst(list(num.status) + list(rain.status) + (list(cat.status) if len(cat) else []))

@@ -15,6 +15,7 @@ COPY app ./app
 COPY monitoring ./monitoring
 RUN pip install ".[app]"
 COPY config ./config
+COPY .streamlit ./.streamlit
 COPY sql ./sql
 COPY docs/results ./docs/results
 # Import the code from /app (where config/, sql/ and data/ live), not the copy pip put in site-packages:

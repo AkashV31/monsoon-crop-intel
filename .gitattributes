@@ -1,0 +1,2 @@
+# Windows batch files need CRLF line endings, whatever the local git settings are.
+*.bat text eol=crlf

@@ -4,7 +4,7 @@
 # docker compose --profile build run --rm refresh
 #                              -> weekly refresh + monitoring (schedule it with cron / Task Scheduler)
 # Data and model artifacts live on the host (./data, ./models/artifacts) and are mounted read-only
-# into the serving containers. Secrets (LLM_API_KEY, DATA_GOV_IN_API_KEY) come only from .env.
+# into the serving containers. Secrets (LLM_API_KEY) come only from .env.
 services:
   api:
     build: { context: ., target: runtime }
@@ -14,6 +14,7 @@ services:
     volumes:
       - ./data:/app/data:ro
       - ./models/artifacts:/app/models/artifacts:ro
+      - ./docs/results:/app/docs/results:ro   # monitoring report and model scores, so a refresh shows without a rebuild
     ports: ["8000:8000"]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]

@@ -27,4 +27,13 @@ jobs:
       - name: Smoke test - every serving module imports inside the image
         run: >
           docker run --rm monsoon-crop-intel:runtime python -c
-          "import app.api, app.services, text2sql.service, text2sql.validator, streamlit, uvicorn; print('imports ok')"
+          "import app.api, app.services, app.ui.views, text2sql.service, text2sql.validator, streamlit, uvicorn; print('imports ok')"
+      # No API runs here, so a healthy dashboard starts, finds its settings and reports the API as not reachable.
+      - name: Smoke test - the dashboard starts inside the image
+        run: >
+          docker run --rm monsoon-crop-intel:runtime python -c
+          "from streamlit.testing.v1 import AppTest;
+          at = AppTest.from_file('/app/app/dashboard.py', default_timeout=60).run();
+          assert not at.exception, at.exception;
+          assert 'not reachable' in at.error[0].value;
+          print('dashboard starts')"

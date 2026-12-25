@@ -128,6 +128,7 @@ class YieldService:
         if not first < crop_year <= horizon:
             raise BadRequestError(f"crop_year must be between {first + 1} and {horizon} for {crop} in {state}.")
 
+        # Yield history: the trend and lags see only years before crop_year, exactly as in training.
         years, logy = g.crop_year.to_numpy(), np.log(g.yield_t_ha.to_numpy(dtype=float))
         fit = causal_trend(years, logy, crop_year, f["trend_window_years"], f["min_history_years"])
         if fit is None:
@@ -136,6 +137,7 @@ class YieldService:
         by_year = dict(zip(years.tolist(), logy.tolist(), strict=True))
         lag1, lag2 = by_year.get(crop_year - 1, np.nan), by_year.get(crop_year - 2, np.nan)
 
+        # Rainfall: a what-if value wins over observed rain; with neither there is nothing to forecast from.
         notes: list[str] = []
         lo, hi = f["departure_clip_pct"]
         observed = self._observed_rain(state, crop_year)
@@ -152,6 +154,7 @@ class YieldService:
         else:
             raise BadRequestError(f"No observed monsoon rainfall for {state} in {crop_year}; "
                                   "pass monsoon_dep_pct for a scenario.")
+        # Assemble the row in training column order. Missing values stay NaN: the model pipeline imputes them.
         prev = self.seasonal.get((state, crop_year - 1), np.nan)
         x = {"trend_slope": slope, "lag1_gap": lag1 - log_trend, "lag2_gap": lag2 - log_trend,
              "hist_resid_sd": sd,
@@ -169,7 +172,7 @@ class YieldService:
                  monsoon_dep_pct: float | None = None) -> Forecast:
         """Forecast yield for one state-crop-year. ``monsoon_dep_pct`` overrides observed rain (what-if)."""
         row, c = self.feature_row(state, crop, crop_year, monsoon_dep_pct)
-        anomaly = float(self.model.predict(row)[0])
+        anomaly = float(self.model.predict(row)[0])   # predicted log(yield / trend), so yield = trend * exp(anomaly)
         lag1, actual, notes = c["lag1"], c["actual"], c["notes"]
         in_train = crop_year <= self.train_max_year and actual is not None
         if in_train:
@@ -217,14 +220,10 @@ def fuzzy_model() -> FuzzyDroughtModel:
 
 def drought_risk(state: str | None, year: int | None) -> pd.DataFrame:
     """Stored drought-risk scores, optionally filtered by state and/or year."""
-    where, params = [], []
-    if state:
-        where.append("state = ?"), params.append(state)
-    if year:
-        where.append("year = ?"), params.append(year)
-    sql = "SELECT * FROM analytics.drought_risk" + (" WHERE " + " AND ".join(where) if where else "") + \
-          " ORDER BY year DESC, risk_score DESC"
-    df = query(sql, params)
+    filters = {"state = ?": state, "year = ?": year}
+    active = {clause: value for clause, value in filters.items() if value is not None}
+    where = f"WHERE {' AND '.join(active)}" if active else ""   # fixed text only; values go in as parameters
+    df = query(f"SELECT * FROM analytics.drought_risk {where} ORDER BY year DESC, risk_score DESC", list(active.values()))
     if df.empty:
         raise NotFoundError("No drought-risk rows for that state / year.")
     return df
@@ -287,7 +286,7 @@ def rainfall(state: str | None) -> pd.DataFrame:
     """Monsoon rainfall by year for one state, or the all-state mean when state is None."""
     if state:
         return query("SELECT year, monsoon_rain_mm, monsoon_normal_mm, monsoon_departure_pct, imd_category, "
-                     "rain_source FROM analytics.state_monsoon_rain WHERE state = ? ORDER BY year", [state])
+                     "source AS rain_source FROM analytics.state_monsoon_rain WHERE state = ? ORDER BY year", [state])
     return query("SELECT year, ROUND(AVG(monsoon_departure_pct), 2) AS mean_departure_pct, "
                  "COUNT(*) FILTER (WHERE imd_category IN ('Deficient','Large Deficient')) AS states_deficient, "
                  "COUNT(*) AS states FROM analytics.state_monsoon_rain GROUP BY year ORDER BY year")
@@ -301,5 +300,5 @@ def model_comparison() -> pd.DataFrame:
 
 
 def states() -> list[str]:
-    """All state names in the warehouse, sorted."""
-    return query("SELECT state FROM clean.dim_state ORDER BY 1")["state"].tolist()
+    """All states and union territories, sorted. Leaves out the 'All India' row that only CPI uses."""
+    return query("SELECT state FROM clean.dim_state WHERE type <> 'Aggregate' ORDER BY 1")["state"].tolist()

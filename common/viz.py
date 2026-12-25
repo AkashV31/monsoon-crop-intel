@@ -1,4 +1,6 @@
-"""Shared chart style for the EDA notebook.
+"""Shared matplotlib style for the EDA notebook and the static model charts in docs/figures.
+
+The interactive dashboard has its own palette in ``app/ui/theme.py``.
 
 Colours come from a validated reference palette (categorical slots are used in a
 fixed order and never cycled; diverging = blue <-> red through a neutral grey;

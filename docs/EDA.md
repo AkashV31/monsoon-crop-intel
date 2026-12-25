@@ -13,7 +13,7 @@ public data (IMD rainfall, DES crop statistics, MoSPI CPI). Re-run it with `make
 | 3 | Deficient monsoons cut cotton and groundnut yields by about 13–15 % against trend. | Rainfed crops are where a drought-risk signal is useful. |
 | 4 | Sensitivity is strongest in rainfed western and peninsular states and weak in irrigated Punjab/Haryana and high-rainfall eastern states. | Effects differ by state, which motivates state-crop features and the state clustering. |
 | 5 | No detectable link between monsoon departure and rural (headline) CPI inflation. | CPI is reported, not used as a yield feature. |
-| 6 | 11 state-crop-years have unit slips (production about 1/1000 of neighbouring years). | Flagged `unit_suspect` and excluded from modelling; real extremes such as droughts are kept. |
+| 6 | 11 state-crop-years have unit slips (production or area 10 to 1,000 times off neighbouring years). | Flagged `unit_suspect` and excluded from modelling; real extremes such as droughts are kept. |
 
 The notebook's trend lines are fitted on all years, which is fine for description but would leak the future into a
 forecast. The models re-fit every trend on training years only (see [MODELING.md](MODELING.md)).

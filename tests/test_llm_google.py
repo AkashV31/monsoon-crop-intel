@@ -135,3 +135,15 @@ def test_daily_quota_gives_up_instead_of_waiting_hours():
     with pytest.raises(LLMError, match="daily limit"):
         c.generate_text("s", "u")
     assert c.sleeps == [] and len(models.calls) == 1
+
+
+@pytest.mark.parametrize("library", ["httpx", "httpx2"])
+def test_network_failure_is_retried_once_then_reported(library):
+    """Regression: the SDK moved to httpx2, whose errors were not caught, so a dropped connection became a 500."""
+    dropped = pytest.importorskip(library).RemoteProtocolError("Server disconnected without sending a response.")
+    c, _ = _client([dropped, _response("ok")])
+    assert c.generate_text("s", "u") == "ok"
+    c, models = _client([dropped, dropped])
+    with pytest.raises(LLMError, match="network error"):
+        c.generate_text("s", "u")
+    assert len(models.calls) == 2
